@@ -155,6 +155,8 @@ const JUMP_H = 0.06;      // ジャンプの高さ（玉の下端）。2026-11-2
 const JUMP_MAX = 0.072;
 const OUT_H = 0.35;
 const ROOF_T = 0.012;     // トンネルの屋根の厚み（屋根は壁の上に載る）
+const DECK_T = ROOF_T;             // 2階建ての面: 上の階の床板の厚み（下の階の壁の上に載る）
+const DECK_TOP = WALL_H + DECK_T;  // 上の階の床の高さ（下の階の床から）
 const SS_MAX = 12 * D2R;  // シーソーの最大の傾き（端が床に着く角度）
 const SS_K = 180;         // シーソーが玉の重みで回る強さ [rad/s² / m]
 const SS_D = 4;           // シーソーの回転の減衰
@@ -347,7 +349,104 @@ const STAGES = [
       { c0: 13, r0: 12, c1: 14, r1: 12, axis: 'x', travel: 3, period: 2.2, phase: 1 },       // 下の門
       { c0: 6, r0: 15, c1: 7, r1: 16, axis: 'x', travel: 12, period: 4.0, phase: 0.5 },      // ゴール前の押し出し
     ] },
+  { name: '二階建て', hint: '<b>2階建て</b>の盤。床板の<b>四角い口</b>から下の階へ降りる（底の見えない口は落とし穴）。下の階は口と<b>格子</b>からしか見えない。<b>坂</b>を上って上の階へ戻ろう。',
+    // map = 下の階（/ は坂の下の床）、upper = 上の階（# 壁 . 床板 + 格子 _ 床板の口 S スタート C チェックポイント）
+    map: [
+    '########################',
+    '#############..........#',
+    '#############.....o....#',
+    '#####==######..######..#',
+    '#####==#....#..##......#',
+    '########....#..##...o..#',
+    '##==####.......##..#####',
+    '##==####.......##....###',
+    '#################....###',
+    '###################//###',
+    '###################//###',
+    '###################//###',
+    '###################//###',
+    '#.....#==######==#######',
+    '#.G...#==######==#######',
+    '#.....#####==###########',
+    '#.....#####==###########',
+    '########################'],
+    upper: [
+    '########################',
+    '#...........#....+++...#',
+    '#.S.........#....+++...#',
+    '#....__.....#..........#',
+    '#....__.....#++.....++.#',
+    '#........__.#++.....++.#',
+    '#.__.....__.#....++....#',
+    '#.__........#....++....#',
+    '#############..........#',
+    '#.................#__#.#',
+    '#.................#__#.#',
+    '#.................#__#.#',
+    '###################__###',
+    '#++....__......__......#',
+    '#++....__......__...C..#',
+    '#...__.....__..........#',
+    '#...__.....__..........#',
+    '########################'],
+    ramps: [{ c0: 19, r0: 9, c1: 20, r1: 12, dir: 'S' }] },   // 坂: 北の端（下の階）→ 南の端（上の階）へ上る
 ];
+
+// 壁のマス → 当たり判定の箱: 横方向の最長の連なり＋縦方向の最長の連なり（重なってよい）
+// → 平らな壁面は必ず1枚の箱で覆われ、継ぎ目で玉が引っかからない
+function wallRectsOf(H, W, isW, X0, Z0) {
+  const out = [];
+  for (let r = 0; r < H; r++) for (let c = 0; c < W;) {
+    if (!isW(r, c)) { c++; continue; }
+    let c1 = c; while (isW(r, c1 + 1)) c1++;
+    out.push({ x0: X0(c), x1: X0(c1 + 1), z0: Z0(r), z1: Z0(r + 1) });
+    c = c1 + 1;
+  }
+  for (let c = 0; c < W; c++) for (let r = 0; r < H;) {
+    if (!isW(r, c)) { r++; continue; }
+    let r1 = r; while (isW(r1 + 1, c)) r1++;
+    if (r1 > r) out.push({ x0: X0(c), x1: X0(c + 1), z0: Z0(r), z1: Z0(r1 + 1) });
+    r = r1 + 1;
+  }
+  return out;
+}
+// 描画用の壁の板（重ならない長方形）: 外枠を先に、残りは横に2マス以上 → 縦の順にまとめる
+function wallBoxesOf(H, W, isW, X0, Z0) {
+  const used = Array.from({ length: H }, () => new Array(W).fill(false)), boxes = [];
+  const addBox = (r0, c0, r1, c1, frame) => {
+    boxes.push({ x0: X0(c0), x1: X0(c1 + 1), z0: Z0(r0), z1: Z0(r1 + 1), frame, vert: r1 - r0 > c1 - c0 });
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) used[r][c] = true;
+  };
+  const runs = (cells, minLen, frame) => {   // cells: 並んだマスの列 [[r, c], ...]
+    let i = 0;
+    while (i < cells.length) {
+      const [r, c] = cells[i];
+      if (!isW(r, c) || used[r][c]) { i++; continue; }
+      let j = i; while (j + 1 < cells.length && isW(...cells[j + 1]) && !used[cells[j + 1][0]][cells[j + 1][1]]) j++;
+      if (j - i + 1 >= minLen) addBox(Math.min(r, cells[j][0]), Math.min(c, cells[j][1]), Math.max(r, cells[j][0]), Math.max(c, cells[j][1]), frame);
+      i = j + 1;
+    }
+  };
+  const rowCells = (r, c0, c1) => Array.from({ length: c1 - c0 + 1 }, (_, k) => [r, c0 + k]);
+  const colCells = (c, r0, r1) => Array.from({ length: r1 - r0 + 1 }, (_, k) => [r0 + k, c]);
+  runs(rowCells(0, 0, W - 1), 1, true); runs(rowCells(H - 1, 0, W - 1), 1, true);
+  runs(colCells(0, 1, H - 2), 1, true); runs(colCells(W - 1, 1, H - 2), 1, true);
+  for (let r = 1; r < H - 1; r++) runs(rowCells(r, 1, W - 2), 2, false);
+  for (let c = 1; c < W - 1; c++) runs(colCells(c, 1, H - 2), 1, false);
+  return boxes;
+}
+// 同じ種類のマスを長方形にまとめる（横の連なり → 同じ幅の行を縦に）。{ c0, c1, r0, r1 }
+function cellRectsOf(H, W, is) {
+  const out = []; let open = [];
+  for (let r = 0; r <= H; r++) {
+    const runs = [];
+    for (let c = 0; c < W && r < H;) { if (!is(r, c)) { c++; continue; } let c1 = c; while (c1 + 1 < W && is(r, c1 + 1)) c1++; runs.push([c, c1]); c = c1 + 1; }
+    const next = [];
+    for (const [c0, c1] of runs) { const o = open.find(q => q.c0 === c0 && q.c1 === c1); if (o) { o.r1 = r; next.push(o); open = open.filter(q => q !== o); } else next.push({ c0, c1, r0: r, r1: r }); }
+    out.push(...open); open = next;
+  }
+  return out;
+}
 
 function parseStage(def) {
   const rows = def.map, H = rows.length, W = rows[0].length;
@@ -391,44 +490,10 @@ function parseStage(def) {
     for (const p of open) pits.push({ x0: X0(p.c0), x1: X0(p.c1 + 1), z0: Z0(p.r0), z1: Z0(p.r1 + 1), bW: p.c0 === 0, bE: p.c1 === W - 1, bN: p.r0 === 0, bS: p.r1 === H - 1 });
     open = next;
   }
-  // 当たり判定: 横方向の最長の連なり＋縦方向の最長の連なり（重なってよい）
-  // → 平らな壁面は必ず1枚の箱で覆われ、継ぎ目で玉が引っかからない
+  // 当たり判定の箱と、描画用の壁の板
   const isW = (r, c) => r >= 0 && r < H && c >= 0 && c < W && rows[r][c] === '#';
-  for (let r = 0; r < H; r++) for (let c = 0; c < W;) {
-    if (!isW(r, c)) { c++; continue; }
-    let c1 = c; while (isW(r, c1 + 1)) c1++;
-    rects.push({ x0: X0(c), x1: X0(c1 + 1), z0: Z0(r), z1: Z0(r + 1) });
-    c = c1 + 1;
-  }
-  for (let c = 0; c < W; c++) for (let r = 0; r < H;) {
-    if (!isW(r, c)) { r++; continue; }
-    let r1 = r; while (isW(r1 + 1, c)) r1++;
-    if (r1 > r) rects.push({ x0: X0(c), x1: X0(c + 1), z0: Z0(r), z1: Z0(r1 + 1) });
-    r = r1 + 1;
-  }
-  // 描画用の壁の板（重ならない長方形）: 外枠を先に、残りは横に2マス以上 → 縦の順にまとめる
-  const edgeCell = (r, c) => r === 0 || c === 0 || r === H - 1 || c === W - 1;
-  const used = rows.map(() => new Array(W).fill(false)), wallBoxes = [];
-  const addBox = (r0, c0, r1, c1, frame) => {
-    wallBoxes.push({ x0: X0(c0), x1: X0(c1 + 1), z0: Z0(r0), z1: Z0(r1 + 1), frame, vert: r1 - r0 > c1 - c0 });
-    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) used[r][c] = true;
-  };
-  const runs = (cells, minLen, frame) => {   // cells: 並んだマスの列 [[r, c], ...]
-    let i = 0;
-    while (i < cells.length) {
-      const [r, c] = cells[i];
-      if (!isW(r, c) || used[r][c]) { i++; continue; }
-      let j = i; while (j + 1 < cells.length && isW(...cells[j + 1]) && !used[cells[j + 1][0]][cells[j + 1][1]]) j++;
-      if (j - i + 1 >= minLen) addBox(Math.min(r, cells[j][0]), Math.min(c, cells[j][1]), Math.max(r, cells[j][0]), Math.max(c, cells[j][1]), frame);
-      i = j + 1;
-    }
-  };
-  const rowCells = (r, c0, c1) => Array.from({ length: c1 - c0 + 1 }, (_, k) => [r, c0 + k]);
-  const colCells = (c, r0, r1) => Array.from({ length: r1 - r0 + 1 }, (_, k) => [r0 + k, c]);
-  runs(rowCells(0, 0, W - 1), 1, true); runs(rowCells(H - 1, 0, W - 1), 1, true);
-  runs(colCells(0, 1, H - 2), 1, true); runs(colCells(W - 1, 1, H - 2), 1, true);
-  for (let r = 1; r < H - 1; r++) runs(rowCells(r, 1, W - 2), 2, false);
-  for (let c = 1; c < W - 1; c++) runs(colCells(c, 1, H - 2), 1, false);
+  rects.push(...wallRectsOf(H, W, isW, X0, Z0));
+  const wallBoxes = wallBoxesOf(H, W, isW, X0, Z0);
   // トンネルの屋根: T のマスだけを覆う（両側の壁の上に載る）→ 曲がりくねった形がそのまま濃い色の屋根として見え、
   // 通路のあいだの壁は明るい色のまま残る。
   // 重なると上面がちらつくので、横の連なり → 同じ幅の行を縦にまとめて、重ならない長方形にする
@@ -455,8 +520,27 @@ function parseStage(def) {
   });
   // 動く壁: 最初の位置（マス）・向き・動く量（マス）・周期（秒）
   const movers = (def.movers || []).map(q => ({ x0: X0(q.c0), x1: X0(q.c1 + 1), z0: Z0(q.r0), z1: Z0(q.r1 + 1), axis: q.axis, travel: q.travel * CELL, period: q.period, phase: q.phase || 0, ox: 0, oz: 0, vx: 0, vz: 0 }));
+  // 2階建て: 上の階（# 壁・. 床板・+ 格子・_ 床板の口）と、2つの階をつなぐ坂
+  const two = { deckRects: [], upRects: [], upBoxes: [], opens: [], grates: [] };
+  if (def.upper) {
+    const U = def.upper, at = (r, c) => (r >= 0 && r < H && c >= 0 && c < W ? U[r][c] : undefined), isUW = (r, c) => at(r, c) === '#';
+    two.deckRects = wallRectsOf(H, W, (r, c) => at(r, c) !== undefined && at(r, c) !== '_', X0, Z0);   // 格子も床板（玉は格子の上を転がる）
+    two.upRects = wallRectsOf(H, W, isUW, X0, Z0).map(R => ({ ...R, y0: DECK_TOP, y1: DECK_TOP + WALL_H }));
+    two.upBoxes = wallBoxesOf(H, W, isUW, X0, Z0);
+    const toXZ = q => ({ x0: X0(q.c0), x1: X0(q.c1 + 1), z0: Z0(q.r0), z1: Z0(q.r1 + 1) });
+    two.opens = cellRectsOf(H, W, (r, c) => at(r, c) === '_').map(toXZ);
+    two.grates = cellRectsOf(H, W, (r, c) => at(r, c) === '+').map(toXZ);
+    U.forEach((row, r) => [...row].forEach((ch, c) => {
+      if (ch === 'S') start = { x: cx(c), z: cz(r), h: DECK_TOP };
+      else if (ch === 'C') checks.push({ x: cx(c), z: cz(r), h: DECK_TOP, hit: false });
+    }));
+  }
+  const ramps = (def.ramps || []).map(q => {
+    const x0 = X0(q.c0), x1 = X0(q.c1 + 1), z0 = Z0(q.r0), z1 = Z0(q.r1 + 1);
+    return { x0, x1, z0, z1, dir: q.dir, len: q.dir === 'E' || q.dir === 'W' ? x1 - x0 : z1 - z0 };
+  });
   const cellAt = (x, z) => { const c = Math.floor(x / CELL + W / 2), r = Math.floor(z / CELL + H / 2); return rows[r] ? rows[r][c] : undefined; };
-  return { name: def.name, hint: def.hint || '', W, H, rows, width: W * CELL, depth: H * CELL, walls, holes, rects, pits, checks, start, goal, wallBoxes, tunnels, roofs, seesaws, movers, cellAt };
+  return { name: def.name, hint: def.hint || '', W, H, rows, width: W * CELL, depth: H * CELL, walls, holes, rects, pits, checks, start, goal, wallBoxes, tunnels, roofs, seesaws, movers, cellAt, ...two, ramps };
 }
 
 /* =====================================================================
@@ -983,14 +1067,46 @@ const ssHeight = (ss, x, z) => ss.hp + ((ss.axis === 'x' ? x - ss.px : z - ss.pz
 const onSeesaw = st => { for (const ss of st.seesaws) if (ball.x >= ss.x0 && ball.x <= ss.x1 && ball.z >= ss.z0 && ball.z <= ss.z1) return ss; return null; };
 const inTunnel = st => st.cellAt(ball.x, ball.z) === 'T';
 const moverRect = m => ({ x0: m.x0 + m.ox, x1: m.x1 + m.ox, z0: m.z0 + m.oz, z1: m.z1 + m.oz });
+// 2階建て: 玉の中心から一番近い、上の階の床板の点（床板の真上なら距離 0）
+const _dn = { d: 0, qx: 0, qz: 0 };
+function deckNear(st) {
+  _dn.d = Infinity;
+  for (const R of st.deckRects) {
+    const qx = clamp(ball.x, R.x0, R.x1), qz = clamp(ball.z, R.z0, R.z1), d = Math.hypot(ball.x - qx, ball.z - qz);
+    if (d < _dn.d) { _dn.d = d; _dn.qx = qx; _dn.qz = qz; if (d === 0) break; }
+  }
+  return _dn;
+}
+const underDeck = st => st.deckRects.length > 0 && deckNear(st).d === 0;   // 中心の真上に上の階の床板がある
+// 縁に乗った玉の沈み: 縁から e だけ外へ出た玉の下端は、縁より BALL_R − √(R² − e²) 低い
+const edgeSink = e => { e = Math.min(BALL_R, e); return BALL_R - Math.sqrt(BALL_R * BALL_R - e * e); };
+const rampAt = st => { for (const rp of st.ramps) if (inRect(rp)) return rp; return null; };
+// 坂の上の高さ（低い端 0 → 高い端で上の階の床の高さ）
+function rampHeight(rp) {
+  const t = rp.dir === 'S' ? ball.z - rp.z0 : rp.dir === 'N' ? rp.z1 - ball.z : rp.dir === 'E' ? ball.x - rp.x0 : rp.x1 - ball.x;
+  return DECK_TOP * clamp(t / rp.len, 0, 1);
+}
 // 玉の真下の地面の高さ: シーソーの板 > トンネルの屋根の上 > 壁・動く壁の上 > 盤面
 function groundAt(st) {
   const ss = onSeesaw(st);
   if (ss) return Math.max(0, ssHeight(ss, ball.x, ball.z));
+  if (st.deckRects.length) {   // 2階建て: 上の階の壁の上 > 上の階の床板（縁に乗るとその分下がる）・坂 > 下の階
+    let g = 0;
+    if (ball.h >= DECK_TOP - BALL_R - 0.001) {
+      for (const U of st.upRects) if (inRect(U) && ball.h >= U.y1 - 0.002) return U.y1;
+      const n = deckNear(st);
+      if (n.d < BALL_R) { const e = DECK_TOP - edgeSink(n.d); if (ball.h >= e - 0.004) g = e; }
+    }
+    const rp = rampAt(st);
+    if (rp) g = Math.max(g, rampHeight(rp));
+    if (g > 0) return g;
+  }
   if (ball.h >= WALL_H - 0.002 && st.roofs.some(inRect)) return WALL_H + ROOF_T;
   if (overWall(st) || st.movers.some(m => inRect(moverRect(m)))) return WALL_H;
   return 0;
 }
+// 玉が地面（盤面・壁の上・上の階の床・坂・シーソーの板）の上を転がっているか
+const grounded = () => !!G.stage && ball.mode === 'roll' && ball.vh <= 0 && ball.h <= groundAt(G.stage) + 1e-4;
 // 動く壁の位置と速さ（0 → travel を cos で往復）
 function updateMovers(st, t) {
   for (const m of st.movers) {
@@ -1046,14 +1162,15 @@ function physStep(dt) {
   ball.sink = 0;
   const sinkOf = e => { e = Math.min(BALL_R, e); return BALL_R - Math.sqrt(BALL_R * BALL_R - e * e); };
   const ground = () => groundAt(st);
-  let air = ball.h > ground() + 1e-5 || ball.vh > 0 || lift > 0;
-  if (!air) { const gr0 = ground(); if (ball.h < gr0) ball.h = gr0; }   // 下の地面（シーソーの板など）が上がってきたら一緒に上がる
+  const onRamp = rampAt(st);   // 坂の上は地面に沿って上り下りする（下りで宙に浮かない）
+  let air = ball.h > ground() + (onRamp ? 0.003 : 1e-5) || ball.vh > 0 || lift > 0;
+  if (!air) { const gr0 = ground(); if (ball.h < gr0 || onRamp) ball.h = gr0; }   // 下の地面（シーソーの板など）が上がってきたら一緒に上がる
   if (air) {
     // 宙にいる間: 法線方向は lift で動く。盤面内は同じ重力成分で動き続ける（穴は素通り、壁より高ければ壁も越える）
     ball.vh += lift * dt;
     ball.h += ball.vh * dt;
-    // トンネルの中は天井がある（玉の上端が壁の高さまで）
-    if (ball.h < WALL_H && ball.h > WALL_H - 2 * BALL_R && inTunnel(st)) { ball.h = WALL_H - 2 * BALL_R; if (ball.vh > 0) ball.vh = 0; }
+    // トンネルの中・上の階の床板の下は天井がある（玉の上端が壁の高さまで）
+    if (ball.h < WALL_H && ball.h > WALL_H - 2 * BALL_R && (inTunnel(st) || underDeck(st))) { ball.h = WALL_H - 2 * BALL_R; if (ball.vh > 0) ball.vh = 0; }
     const gr = ground();
     if (ball.h <= gr && ball.vh <= 0) {
       const imp = -ball.vh;
@@ -1089,13 +1206,22 @@ function physStep(dt) {
         ball.sink = Math.max(ball.sink, sinkOf(e));
       }
     }
-    for (const c of st.checks) if (!c.hit && Math.hypot(c.x - ball.x, c.z - ball.z) < 0.05) {
-      c.hit = true; G.respawnPt = c; sfx.check(); haptics.check(); flash('チェックポイント');
-      if (c.mesh) c.mesh.material.color.set(0x7bd88f), c.mesh.material.emissive.set(0x2a8a40);
-    }
+  }
+  // チェックポイント（上の階のものは上の階の床にいるときだけ）
+  if (!air) for (const c of st.checks) if (!c.hit && Math.abs((c.h || 0) - ball.h) < 0.012 && Math.hypot(c.x - ball.x, c.z - ball.z) < 0.05) {
+    c.hit = true; G.respawnPt = c; sfx.check(); haptics.check(); flash('チェックポイント');
+    if (c.mesh) c.mesh.material.color.set(0x7bd88f), c.mesh.material.emissive.set(0x2a8a40);
   }
   // シーソーの板の上: 板の傾きぶん坂を転がる
   { const ss = !air ? onSeesaw(st) : null; if (ss) { const a2 = -g * Math.cos(ax) * Math.cos(az) * Math.sin(ss.phi) * Math.cos(ss.phi); if (ss.axis === 'x') accX += a2; else accZ += a2; } }
+  // 坂: 傾きの分だけ下へ転がる。上の階の床板の縁: 縁に乗った分だけ外へ押される（穴の縁と同じ）
+  if (!air && onRamp) {
+    const s = DECK_TOP / onRamp.len, a2 = g * Math.cos(ax) * Math.cos(az) * s / (1 + s * s);   // g·sinθ·cosθ
+    if (onRamp.dir === 'S') accZ -= a2; else if (onRamp.dir === 'N') accZ += a2; else if (onRamp.dir === 'E') accX -= a2; else accX += a2;
+  } else if (!air && st.deckRects.length && ball.h > WALL_H) {
+    const n = deckNear(st);
+    if (n.d > 1e-6 && n.d < BALL_R) { const k = g * n.d / BALL_R; accX += (ball.x - n.qx) / n.d * k; accZ += (ball.z - n.qz) / n.d * k; }
+  }
   ball.vx += accX * dt; ball.vz += accZ * dt;
   const f = Math.exp(-(air ? 0.05 : S.damp) * dt);
   ball.vx *= f; ball.vz *= f;
@@ -1109,6 +1235,12 @@ function physStep(dt) {
       collide(st.rects);
       for (const m of st.movers) if (boxPen(moverRect(m)) > 0.004) { startCrush(); return; }   // 壁と壁に挟まれた
     }
+  }
+  // 2階建て: 上の階の床板の横の面（下から跳んだ・縁から落ちる途中・坂の横）と、上の階の壁。玉の高さでの断面で当てる
+  //   坂の上では床板の横の面は当てない（坂の板は床板の縁にちょうどつながる。両側は下の階の壁と上の階の手すりで囲む）
+  if (st.deckRects.length) for (let pass = 0; pass < 2; pass++) {
+    if (!rampAt(st)) for (const R of st.deckRects) collideSlab(R, WALL_H, DECK_TOP);
+    for (const R of st.upRects) collideSlab(R, R.y0, R.y1);
   }
   // 高く上がっている側のシーソーの端は壁（低い側からしか乗れない）
   { const on = onSeesaw(st);
@@ -1127,8 +1259,7 @@ function boxPen(R) {
   return d < 1e-9 ? BALL_R + 0.01 : BALL_R - d;
 }
 // 玉と箱の当たり。wvx, wvz は箱の速さ（動く壁）。跳ね返り・摩擦は箱との相対速度で計算する
-function collideBox(R, wvx, wvz) {
-  const r = BALL_R;
+function collideBox(R, wvx, wvz, r = BALL_R) {
   const qx = clamp(ball.x, R.x0, R.x1), qz = clamp(ball.z, R.z0, R.z1);
   const dx = ball.x - qx, dz = ball.z - qz, d2 = dx * dx + dz * dz;
   if (d2 >= r * r) return;
@@ -1152,6 +1283,14 @@ function collideBox(R, wvx, wvz) {
   }
 }
 
+// 高さのある箱（y0〜y1）との当たり: 玉の中心の高さでの断面の円（半径 √(R² − dy²)）で当てる
+//   中心が箱の真上・真下にあるときは横には押さない（上に乗っている・下をくぐっている。高さの方で扱う）
+function collideSlab(R, y0, y1) {
+  const cy = ball.h + BALL_R, dy = Math.max(0, y0 - cy, cy - y1);
+  if (dy >= BALL_R - 1e-5 || (ball.x > R.x0 && ball.x < R.x1 && ball.z > R.z0 && ball.z < R.z1)) return;
+  collideBox(R, 0, 0, Math.sqrt(BALL_R * BALL_R - dy * dy));
+}
+
 function startFall(h) {
   ball.mode = 'fall'; ball.t = 0; ball.hx = h.x; ball.hz = h.z; ball.vy = 0; ball.y = BALL_R - ball.sink;
   G.falls++; sfx.fall(); haptics.fall();
@@ -1165,8 +1304,8 @@ function respawn(drop = true) {
   if (ballMesh.parent !== board) board.attach(ballMesh);
   tiltHist.a = tiltHist.b = null;
   const s = G.respawnPt || G.stage.start;
-  Object.assign(ball, { x: s.x, z: s.z, vx: 0, vz: 0, sink: 0, t: 0, h: 0, vh: 0 });
-  if (drop) { ball.mode = 'drop'; ball.y = 0.2; ball.vy = 0; } else { ball.mode = 'hold'; ball.y = BALL_R; }
+  Object.assign(ball, { x: s.x, z: s.z, vx: 0, vz: 0, sink: 0, t: 0, h: s.h || 0, vh: 0 });   // 上の階のスタート・チェックポイントは h > 0
+  if (drop) { ball.mode = 'drop'; ball.y = 0.2 + ball.h; ball.vy = 0; } else { ball.mode = 'hold'; ball.y = BALL_R + ball.h; }
 }
 // 場外: 盤（見た目の回転）の上の位置と速さを世界の座標に直し、玉を盤から外して投げ出す
 function startOut() {
@@ -1197,7 +1336,7 @@ function resetChecks() {
 function jump(src, v = 0) {
   if (G.phase !== 'play' || ball.mode !== 'roll' || ball.vh > 0 || G.jumpCool > 0) return false;
   if (ball.h > groundAt(G.stage) + 0.001) return false;   // 宙にいる間は跳べない（壁の上・シーソーの上からは跳べる）
-  if (inTunnel(G.stage) && ball.h < WALL_H) return false;   // トンネルの中は天井がある
+  if ((inTunnel(G.stage) || underDeck(G.stage)) && ball.h < WALL_H) return false;   // トンネルの中・上の階の床板の下は天井がある
   const strength = src === 'flick' ? clamp((v - S.jumpTh) / (S.jumpTh * 1.2), 0, 1) : 1;
   const H = Math.min(JUMP_MAX, JUMP_H * S.jumpH * (0.7 + 0.3 * strength));   // 強く振るほど高く
   const gn = Math.max(0.3, Math.cos(tilt.x * D2R) * Math.cos(tilt.z * D2R)) * G_BASE * S.grav;
@@ -1219,8 +1358,9 @@ function animBall(dt) {
     if (ball.mode === 'goal' && ball.t > 0.7) stageClear();
   } else if (ball.mode === 'drop') {
     ball.vy -= 4.0 * dt; ball.y += ball.vy * dt;
-    if (ball.y <= BALL_R) {
-      ball.y = BALL_R;
+    const fy = BALL_R + ball.h;   // 着く床の高さ（上の階なら床板の上）
+    if (ball.y <= fy) {
+      ball.y = fy;
       if (ball.vy < -0.25) { sfx.hit(-ball.vy * 0.8); haptics.land(-ball.vy * 0.5); ball.vy = -ball.vy * 0.3; }
       else { ball.vy = 0; ball.mode = 'roll'; }
     }
@@ -1240,7 +1380,7 @@ function animBall(dt) {
     if (ball.t > 1.9) respawn(true);
   } else if (ball.mode === 'crush') { ball.t += dt; if (ball.t > 0.55) respawn(true); }
   else if (ball.mode === 'roll') ball.y = BALL_R + ball.h - ball.sink;
-  else if (ball.mode === 'hold') ball.y = BALL_R;
+  else if (ball.mode === 'hold') ball.y = BALL_R + ball.h;
 }
 
 /* =====================================================================
@@ -1432,6 +1572,29 @@ function wallWood() {
 }
 
 // 盤面のテクスチャ: 木材の色にスタート・ゴール・チェックポイントの印を描き足す（キャンバス上 = 奥）
+function markCheck(g, [px, py], k) {
+  g.fillStyle = 'rgba(70,150,210,0.22)'; g.beginPath(); g.arc(px, py, 26 * k, 0, Math.PI * 2); g.fill();
+  g.font = `bold ${Math.round(13 * k)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(30,80,130,0.7)';
+  g.fillText('CHECK', px, py + 46 * k);
+}
+function markStart(g, [sx, sy], k) {
+  g.setLineDash([7 * k, 6 * k]); g.strokeStyle = 'rgba(60,30,10,0.5)'; g.lineWidth = 3 * k;
+  g.beginPath(); g.arc(sx, sy, 30 * k, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+  g.font = `bold ${Math.round(15 * k)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(60,30,10,0.55)';
+  g.fillText('START', sx, sy + 50 * k);
+}
+// 上の階の床板の模様: 下の階と木目がそろわないよう 180° 回した板に、口のふち・スタート・チェックを描く
+function deckTexture(st) {
+  const wood = boardWood(st.width, st.depth), k = WOOD_PPM / 1000;
+  const c = newCanvas(wood.color.width, wood.color.height), g = c.getContext('2d'), cw = c.width, ch = c.height;
+  g.save(); g.translate(cw, ch); g.rotate(Math.PI); g.drawImage(wood.color, 0, 0); g.restore();
+  const P = (x, z) => [(x / st.width + 0.5) * cw, (z / st.depth + 0.5) * ch];
+  g.strokeStyle = 'rgba(70,38,12,0.45)'; g.lineWidth = 3 * k;
+  for (const p of [...st.opens, ...st.grates]) { const [x0, y0] = P(p.x0, p.z0), [x1, y1] = P(p.x1, p.z1); g.strokeRect(x0 - 1.5 * k, y0 - 1.5 * k, x1 - x0 + 3 * k, y1 - y0 + 3 * k); }
+  for (const cp of st.checks) if (cp.h) markCheck(g, P(cp.x, cp.z), k);
+  if (st.start.h) markStart(g, P(st.start.x, st.start.z), k);
+  return texOf(c);
+}
 function boardTexture(st) {
   const wood = boardWood(st.width, st.depth), PPU = WOOD_PPM, k = PPU / 1000;
   const c = newCanvas(wood.color.width, wood.color.height), g = c.getContext('2d');
@@ -1441,18 +1604,9 @@ function boardTexture(st) {
   const hole = (x, z, R, rim) => { const [px, py] = P(x, z), r = R * PPU; g.strokeStyle = rim; g.lineWidth = 3 * k; g.beginPath(); g.arc(px, py, r + 1.5 * k, 0, Math.PI * 2); g.stroke(); };
   for (const h of st.holes) hole(h.x, h.z, HOLE_R, 'rgba(70,38,12,0.4)');
   for (const p of st.pits) { const [x0, y0] = P(p.x0, p.z0), [x1, y1] = P(p.x1, p.z1); g.strokeStyle = 'rgba(70,38,12,0.4)'; g.lineWidth = 3 * k; g.strokeRect(x0 - 1.5 * k, y0 - 1.5 * k, x1 - x0 + 3 * k, y1 - y0 + 3 * k); }
-  for (const cp of st.checks) {
-    const [px, py] = P(cp.x, cp.z);
-    g.fillStyle = 'rgba(70,150,210,0.22)'; g.beginPath(); g.arc(px, py, 26 * k, 0, Math.PI * 2); g.fill();
-    g.font = `bold ${Math.round(13 * k)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(30,80,130,0.7)';
-    g.fillText('CHECK', px, py + 46 * k);
-  }
+  for (const cp of st.checks) if (!cp.h) markCheck(g, P(cp.x, cp.z), k);
   hole(st.goal.x, st.goal.z, GOAL_R, 'rgba(30,120,60,0.55)');
-  const [sx, sy] = P(st.start.x, st.start.z);
-  g.setLineDash([7 * k, 6 * k]); g.strokeStyle = 'rgba(60,30,10,0.5)'; g.lineWidth = 3 * k;
-  g.beginPath(); g.arc(sx, sy, 30 * k, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
-  g.font = `bold ${Math.round(15 * k)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(60,30,10,0.55)';
-  g.fillText('START', sx, sy + 50 * k);
+  if (!st.start.h) markStart(g, P(st.start.x, st.start.z), k);
   const [gx, gy] = P(st.goal.x, st.goal.z);
   g.font = `bold ${Math.round(15 * 1.3 * k)}px system-ui, sans-serif`;   // START より 3 割大きく
   g.fillStyle = 'rgba(20,105,50,0.85)'; g.fillText('GOAL', gx, gy + 61 * k);
@@ -1526,7 +1680,7 @@ function updateBlob() {
   const onBoard = ball.mode === 'roll' || ball.mode === 'hold' || ball.mode === 'drop';
   if (!onBoard || !G.stage) { blob.visible = false; return; }
   if (!ballMesh.visible) { blob.visible = false; return; }
-  const gr = ball.mode === 'roll' ? groundAt(G.stage) : 0;   // 壁の上・シーソーの板の上ならその高さに
+  const gr = ball.mode === 'roll' ? groundAt(G.stage) : (ball.h || 0);   // 壁の上・シーソーの板の上・上の階ならその高さに
   const hgt = Math.max(0, ball.y - BALL_R - gr);                       // 地面から玉の下端までの高さ
   // 光の向きを盤の座標に直し、玉の中心から光と逆向きにたどった先へ寄せる（本物の影と重なる位置）
   _L.copy(sun.position).sub(sun.target.position).normalize().applyQuaternion(_qi.copy(board.quaternion).invert());
@@ -1541,7 +1695,7 @@ function updateBlob() {
 // 転がる回転: 滑らずに転がる球の角速度 ω = (上 × 速度) / 半径（盤の座標で）。宙にいる間・落下中は回転を保つ
 const _spinQ = new THREE.Quaternion(), _spinAx = new THREE.Vector3();
 function spinBall(dt) {
-  if (ball.mode === 'roll' && ball.h <= 0 && ball.vh <= 0) { ball.wx = ball.vz / BALL_R; ball.wz = -ball.vx / BALL_R; }
+  if (grounded()) { ball.wx = ball.vz / BALL_R; ball.wz = -ball.vx / BALL_R; }
   else if (ball.mode === 'hold') { ball.wx = 0; ball.wz = 0; }
   const w = Math.hypot(ball.wx || 0, ball.wz || 0);
   if (w < 1e-6) return;
@@ -1559,6 +1713,7 @@ const wallMatFrame = new THREE.MeshStandardMaterial({ roughness: 0.55, color: 0x
 const seesawMat = new THREE.MeshStandardMaterial({ roughness: 0.5, color: 0xf0d2a0 });       // シーソーの板（明るい材）
 const moverMat = new THREE.MeshStandardMaterial({ roughness: 0.45, color: 0xd9765a });       // 動く壁（赤く塗った材）
 const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.6, color: 0xa87650 });         // トンネルの屋根（濃い材）
+const wallMatLow = new THREE.MeshStandardMaterial({ roughness: 0.5, color: 0xa8937c, envMapIntensity: 0.6 });   // 2階建ての下の階の壁（床板の下なので暗く）
 function plankMesh(boxes, mat, hh = WALL_H, y0 = 0) {
   if (!boxes.length) return null;
   const geos = boxes.map((b, n) => {
@@ -1618,6 +1773,70 @@ function sideMeshes(st, wood) {
   return out;
 }
 
+const rampMat = new THREE.MeshStandardMaterial({ roughness: 0.5, color: 0xf2d6a6 });         // 坂の板（明るい材）
+const grateMat = new THREE.MeshStandardMaterial({ color: 0x3c3a37, metalness: 0.75, roughness: 0.4 });   // 格子（鉄）
+// 底なしの口の内側: 下へいくほど暗くして、深い縦穴に見せる（床が見える正しい口と見分けられる）
+const shaftMat = (() => {
+  const c = newCanvas(4, 128), g = c.getContext('2d'), gr = g.createLinearGradient(0, 0, 0, 128);
+  gr.addColorStop(0, '#5a4330'); gr.addColorStop(0.35, '#2a1f17'); gr.addColorStop(1, '#050404');
+  g.fillStyle = gr; g.fillRect(0, 0, 4, 128);
+  return new THREE.MeshStandardMaterial({ map: texOf(c), roughness: 1, envMapIntensity: 0.25, side: THREE.BackSide });
+})();
+// 坂: 下の階の床（低い端）から上の階の床（高い端）へ渡した板
+function rampMesh(rp) {
+  const RT = 0.008, th = Math.atan2(DECK_TOP, rp.len), Lp = Math.hypot(rp.len, DECK_TOP), alongZ = rp.dir === 'S' || rp.dir === 'N';
+  const wid = alongZ ? rp.x1 - rp.x0 : rp.z1 - rp.z0;
+  const m = plankMesh([alongZ ? { x0: -wid / 2, x1: wid / 2, z0: -Lp / 2, z1: Lp / 2, vert: true } : { x0: -Lp / 2, x1: Lp / 2, z0: -wid / 2, z1: wid / 2 }], rampMat, RT, -RT / 2);
+  // 板の上面の真ん中が坂の真ん中（高さ DECK_TOP / 2）に来るよう、厚みの半分だけ法線の逆へずらす
+  const s = Math.sin(th) * RT / 2, y = DECK_TOP / 2 - Math.cos(th) * RT / 2, xm = (rp.x0 + rp.x1) / 2, zm = (rp.z0 + rp.z1) / 2;
+  if (rp.dir === 'S') { m.rotation.x = -th; m.position.set(xm, y, zm + s); }
+  else if (rp.dir === 'N') { m.rotation.x = th; m.position.set(xm, y, zm - s); }
+  else if (rp.dir === 'E') { m.rotation.z = th; m.position.set(xm + s, y, zm); }
+  else { m.rotation.z = -th; m.position.set(xm - s, y, zm); }
+  return m;
+}
+// 上の階: 口と格子をくり抜いた床板・口の内側・格子の棒・上の階の壁・坂
+function buildDeck(st, wood) {
+  const hw = st.width / 2, hd = st.depth / 2, shape = new THREE.Shape();
+  shape.moveTo(-hw, -hd); shape.lineTo(hw, -hd); shape.lineTo(hw, hd); shape.lineTo(-hw, hd); shape.lineTo(-hw, -hd);
+  const cuts = [...st.opens, ...st.grates];
+  for (const p of cuts) { const q = new THREE.Path(); q.moveTo(p.x0, -p.z0); q.lineTo(p.x0, -p.z1); q.lineTo(p.x1, -p.z1); q.lineTo(p.x1, -p.z0); q.lineTo(p.x0, -p.z0); shape.holes.push(q); }
+  const geo = new THREE.ShapeGeometry(shape);
+  const pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / st.width + 0.5, pos.getY(i) / st.depth + 0.5);
+  // 粗さ・凹凸も色と同じく 180° 回す（回した法線マップは向きが逆になるので normalScale を負に）
+  if (!wood.roughRot) for (const key of ['rough', 'normal']) { const t = wood[key].clone(); t.center.set(0.5, 0.5); t.rotation = Math.PI; t.needsUpdate = true; wood[key + 'Rot'] = t; }
+  const top = new THREE.Mesh(geo, new THREE.MeshPhysicalMaterial({ map: deckTexture(st), roughnessMap: wood.roughRot, roughness: 1, normalMap: wood.normalRot, normalScale: new THREE.Vector2(-0.6, -0.6), clearcoat: 0.35, clearcoatRoughness: 0.32 }));
+  top.rotation.x = -Math.PI / 2; top.position.y = DECK_TOP; top.castShadow = true; top.receiveShadow = true; top.userData.ownMat = true;
+  const under = new THREE.Mesh(geo.clone(), wood.bottomMat);   // 床板の裏
+  under.rotation.x = -Math.PI / 2; under.position.y = WALL_H; under.receiveShadow = true;
+  // 口・格子の内側（床板の厚みの木口）
+  const rims = cuts.map(p => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(p.x1 - p.x0, DECK_T, p.z1 - p.z0), [holeWallMat, holeWallMat, invisMat, invisMat, holeWallMat, holeWallMat]);
+    m.position.set((p.x0 + p.x1) / 2, WALL_H + DECK_T / 2, (p.z0 + p.z1) / 2); m.receiveShadow = true;
+    return m;
+  });
+  // 格子: 縦横の細い鉄の棒。上面が床の高さ（玉はこの上を転がる）。すき間から下の階が見える
+  const bars = [], BAR_W = 0.0028, GAP = 0.0167;
+  for (const p of st.grates) {
+    const w = p.x1 - p.x0, d = p.z1 - p.z0, nx = Math.max(2, Math.round(w / GAP)), nz = Math.max(2, Math.round(d / GAP));
+    for (let i = 1; i < nx; i++) { const g = new THREE.BoxGeometry(BAR_W, DECK_T * 0.8, d); g.translate(p.x0 + w * i / nx, DECK_TOP - DECK_T * 0.4, (p.z0 + p.z1) / 2); bars.push(g); }
+    for (let j = 1; j < nz; j++) { const g = new THREE.BoxGeometry(w, DECK_T * 0.5, BAR_W); g.translate((p.x0 + p.x1) / 2, DECK_TOP - DECK_T * 0.25, p.z0 + d * j / nz); bars.push(g); }
+  }
+  let grate = null;
+  if (bars.length) { grate = new THREE.Mesh(mergeGeometries(bars), grateMat); for (const g of bars) g.dispose(); grate.castShadow = true; grate.receiveShadow = true; }
+  // 上の階の壁は床板の上に立てる。外枠は床板の厚みの分だけ下まで伸ばし、床板の縁を隠す
+  const upIn = plankMesh(st.upBoxes.filter(b => !b.frame), wallMatIn, WALL_H, DECK_TOP);
+  const upFrame = plankMesh(st.upBoxes.filter(b => b.frame), wallMatFrame, WALL_H + DECK_T, WALL_H);
+  // 底なしの口: 下の階の底なし（=）の内側に、下へいくほど暗い筒を貼る（壁の面より少し内側）
+  const shafts = st.pits.map(p => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(p.x1 - p.x0 - 0.001, WALL_H + BOARD_T, p.z1 - p.z0 - 0.001), [shaftMat, shaftMat, invisMat, invisMat, shaftMat, shaftMat]);
+    m.position.set((p.x0 + p.x1) / 2, (WALL_H - BOARD_T) / 2, (p.z0 + p.z1) / 2);
+    return m;
+  });
+  return [top, under, ...rims, grate, upIn, upFrame, ...shafts, ...st.ramps.map(rampMesh)].filter(Boolean);
+}
+
 function buildBoard(st) {
   for (const m of boardParts) {
     board.remove(m); m.traverse(o => { if (o.geometry) o.geometry.dispose(); });
@@ -1641,7 +1860,7 @@ function buildBoard(st) {
   for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / st.width + 0.5, pos.getY(i) / st.depth + 0.5);   // テクスチャ（上＝奥）に合わせる
   const wood = boardWood(st.width, st.depth), ww = wallWood();
   // 上面: 色＋粗さ＋凹凸、うすいニス（クリアコート）
-  const top = new THREE.Mesh(topGeo, new THREE.MeshPhysicalMaterial({ map: boardTexture(st), roughnessMap: wood.rough, roughness: 1, normalMap: wood.normal, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 0.35, clearcoatRoughness: 0.32 }));
+  const top = new THREE.Mesh(topGeo, new THREE.MeshPhysicalMaterial({ map: boardTexture(st), color: st.deckRects.length ? 0xa8937c : 0xffffff, envMapIntensity: st.deckRects.length ? 0.6 : 1, roughnessMap: wood.rough, roughness: 1, normalMap: wood.normal, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 0.35, clearcoatRoughness: 0.32 }));
   top.rotation.x = -Math.PI / 2; top.receiveShadow = true; top.castShadow = true; top.userData.ownMat = true;
   // 裏面（大きく傾けて下から見えたとき用）。上面と同じ穴の形で、板の下面に裏向きに貼る
   if (!wood.bottomMat) wood.bottomMat = new THREE.MeshStandardMaterial({ map: texOf(wood.color), color: 0x9c7c5c, roughness: 0.9, side: THREE.BackSide });
@@ -1665,8 +1884,8 @@ function buildBoard(st) {
   // 穴の内側: 壁と同じ材を、円周 19cm・厚み 5cm に合わせて貼る
   if (!holeWallMat.map) { const t = ww.color.clone(); t.repeat.set(2 * Math.PI * HOLE_R / WALL_TEX_M, BOARD_T / WALL_TEX_M); t.needsUpdate = true; holeWallMat.map = t; holeWallMat.needsUpdate = true; }
   // 壁: マスごとの箱ではなく、続いている壁を1本の板にまとめ、木目を板の長い向きに通す
-  const wallsIn = plankMesh(st.wallBoxes.filter(b => !b.frame), wallMatIn), wallsFrame = plankMesh(st.wallBoxes.filter(b => b.frame), wallMatFrame);
-  if (!wallMatIn.map) for (const m of [wallMatIn, wallMatFrame, seesawMat, moverMat, roofMat]) { m.map = ww.color; m.normalMap = ww.normal; m.normalScale.set(0.5, 0.5); m.needsUpdate = true; }
+  const wallsIn = plankMesh(st.wallBoxes.filter(b => !b.frame), st.deckRects.length ? wallMatLow : wallMatIn), wallsFrame = plankMesh(st.wallBoxes.filter(b => b.frame), wallMatFrame);
+  if (!wallMatIn.map) for (const m of [wallMatIn, wallMatFrame, seesawMat, moverMat, roofMat, rampMat, wallMatLow]) { m.map = ww.color; m.normalMap = ww.normal; m.normalScale.set(0.5, 0.5); m.needsUpdate = true; }
   // トンネルの屋根（両側の壁の上に載せる）
   const roofs = plankMesh(st.roofs, roofMat, ROOF_T, WALL_H);
   // シーソー: 支点で回る板（グループごと回す）と、動かない軸・柱
@@ -1689,22 +1908,25 @@ function buildBoard(st) {
   goalRing = new THREE.Mesh(new THREE.TorusGeometry(GOAL_R + 0.003, 0.0032, 10, 48),
     new THREE.MeshStandardMaterial({ color: 0x46c46a, emissive: 0x1e8f3e, emissiveIntensity: 0.6, metalness: 0.5, roughness: 0.3 }));   // ゴールの輪（緑）
   goalRing.rotation.x = -Math.PI / 2; goalRing.position.set(st.goal.x, 0.0025, st.goal.z); goalRing.userData.ownMat = true;
-  boardParts = [top, bottom, ...sides, holeWalls, goalWall, ...pitWalls, wallsIn, wallsFrame, roofs, ...ssParts, ...moverMeshes, goalRing].filter(Boolean);
+  const deckParts = st.deckRects.length ? buildDeck(st, wood) : [];   // 2階建ての上の階
+  boardParts = [top, bottom, ...sides, holeWalls, goalWall, ...pitWalls, wallsIn, wallsFrame, roofs, ...ssParts, ...moverMeshes, ...deckParts, goalRing].filter(Boolean);
   for (const c of st.checks) {   // チェックポイントの輪（通ると緑）
     const m = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0025, 8, 40),
       new THREE.MeshStandardMaterial({ color: 0x5fb4e8, emissive: 0x1d5f8a, emissiveIntensity: 0.6, metalness: 0.4, roughness: 0.4 }));
-    m.rotation.x = -Math.PI / 2; m.position.set(c.x, 0.0025, c.z); m.userData.ownMat = true;
+    m.rotation.x = -Math.PI / 2; m.position.set(c.x, (c.h || 0) + 0.0025, c.z); m.userData.ownMat = true;
     c.mesh = m; boardParts.push(m);
   }
   for (const m of boardParts) board.add(m);
 }
 
 const camBase = new THREE.Vector3();
-// 盤全体（1.2 × 0.9）が描く領域に収まる距離を、斜め上（約53°）の固定方向に取る
-function fitCamera(aspect) {
+// 盤全体（1.2 × 0.9）が描く領域に収まる距離を、斜め上（約53°）の固定方向に取る。
+// zoom > 1 で盤を大きく写す（遊んでいる間は 1.2 倍。画面の端で少し欠けてよい）
+const PLAY_ZOOM = 1.2;
+function fitCamera(aspect, zoom = 1) {
   camera.aspect = aspect;
   const vt = Math.tan(camera.fov / 2 * D2R), ht = vt * aspect;
-  const d = Math.max(0.86 / ht, 0.62 / vt, 1.3);
+  const d = Math.max(0.86 / ht, 0.62 / vt, 1.3) / zoom;
   camera.position.set(0, 0.8, 0.6).normalize().multiplyScalar(d);
   camera.lookAt(0, -0.02, 0.035);
   camera.updateProjectionMatrix();
@@ -1743,9 +1965,10 @@ function render(now) {
   const W = innerWidth, H = innerHeight;
   let vh = H;
   if (G.phase === 'select') { const ov = $('#overlay'); if (!ov.hidden) vh = clamp(Math.floor(ov.getBoundingClientRect().top) - 6, 120, H); }
-  const key = W + 'x' + H + ':' + vh;
+  const zoom = G.phase === 'select' ? 1 : PLAY_ZOOM;   // 面選びでは盤全体を見せる
+  const key = W + 'x' + H + ':' + vh + ':' + zoom;
   if (key !== viewKey) {
-    viewKey = key; fitCamera(W / vh);
+    viewKey = key; fitCamera(W / vh, zoom);
     // 上の領域（高さ vh）に盤が収まるように写し、その下（メニューの後ろ）も床が続くように描く範囲だけ下へ広げる
     if (vh < H) camera.setViewOffset(W, vh, 0, 0, W, H); else camera.clearViewOffset();
   }
@@ -1784,11 +2007,11 @@ class Sfx {
     src.start(); this.lfo.start(); this.lfo2.start();
   }
   setOn(on) { if (this.master) this.master.gain.value = on ? 0.8 : 0; }
-  roll(speed, on) {
+  roll(speed, on, muffled = false) {   // muffled: 上の階の床板の下（こもった音）
     if (!this.on) return;
     const t = this.ctx.currentTime, s = clamp(speed / 1.1, 0, 1);
-    this.rollG.gain.setTargetAtTime(on ? Math.pow(s, 0.9) * ROLL_GAIN : 0, t, 0.03);
-    this.rollF.frequency.setTargetAtTime(220 + 520 * s, t, 0.05);    // 速いほど少し明るく
+    this.rollG.gain.setTargetAtTime(on ? Math.pow(s, 0.9) * ROLL_GAIN * (muffled ? 0.85 : 1) : 0, t, 0.03);
+    this.rollF.frequency.setTargetAtTime(muffled ? 130 + 230 * s : 220 + 520 * s, t, 0.05);    // 速いほど少し明るく
     this.lfo.frequency.setTargetAtTime(5 + 28 * s, t, 0.05);         // 速いほど細かくゴロゴロ
   }
   env(node, t, peak, dur) { const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0005, t + dur); node.connect(g).connect(this.master); return g; }
@@ -1970,7 +2193,7 @@ class Haptics {
       });
     };
     // 転がり（プレイ中・接地中）
-    if (S.rumble && S.rumbleRoll && G.phase === 'play' && ball.mode === 'roll' && ball.h <= 0) {
+    if (S.rumble && S.rumbleRoll && G.phase === 'play' && grounded()) {
       const s = Math.hypot(ball.vx, ball.vz);
       if (s > 0.015) {
         const sn = clamp(s / 0.8, 0, 1);
@@ -2410,7 +2633,7 @@ function tickLogic(dt) {
   if (impactMax > 0.08 && hitCool <= 0) { sfx.hit(impactMax); haptics.impact(impactMax, impactNx); hitCool = 0.04; }
   impactMax = 0;
   if (G.landImpact > 0) { sfx.hit(G.landImpact * 0.8); haptics.land(G.landImpact); G.landImpact = 0; }
-  sfx.roll(Math.hypot(ball.vx, ball.vz), G.phase === 'play' && ball.mode === 'roll' && ball.h <= 0);
+  sfx.roll(Math.hypot(ball.vx, ball.vz), G.phase === 'play' && grounded(), !!G.stage && ball.h < WALL_H && underDeck(G.stage));
   haptics.update(dt);
 }
 function frame(now) {
