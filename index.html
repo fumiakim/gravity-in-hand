@@ -1,0 +1,2453 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Gravity in Hand</title>
+<meta name="description" content="Gravity in Hand — 手の中で重力を回す、木の盤の玉転がし。Switch Pro コントローラーのジャイロ、または iPhone の傾きで遊べます。">
+<style>
+:root{--fg:#f3efe6;--dim:#b9b2a3;--bg:#141821;--panel:rgba(20,23,31,.93);--line:#353d50;--acc:#f2c14e;--ok:#7bd88f;--ng:#ff8a7a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow:hidden;touch-action:none;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+[hidden]{display:none!important}
+button{font:inherit;font-size:13px;color:var(--fg);background:#2a3040;border:1px solid #3d4558;border-radius:8px;padding:6px 12px;cursor:pointer}
+button:hover{background:#353d52}
+button.primary{background:var(--acc);color:#1b1b1b;border-color:var(--acc);font-weight:700}
+button.primary:hover{background:#ffd36a}
+kbd{display:inline-block;min-width:1.4em;border:1px solid #566;border-bottom-width:2px;border-radius:4px;padding:0 5px;font:12px/1.5 ui-monospace,monospace;color:var(--fg);background:#232836;text-align:center}
+.hud{position:fixed;top:12px;left:14px;line-height:1.45;text-shadow:0 1px 3px #000;pointer-events:none}
+.hud .stage{font-weight:700;font-size:15px}
+.hud .time{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}
+.hud .sub{font-size:13px;color:var(--dim)}
+.bar{position:fixed;top:10px;right:12px;display:flex;gap:8px;align-items:center;font-size:13px;max-width:calc(100vw - 200px);flex-wrap:wrap;justify-content:flex-end}
+.status{color:var(--dim);text-shadow:0 1px 3px #000}
+.status b{color:var(--fg);font-weight:600}
+#overlay{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 26px;width:min(540px,calc(100vw - 32px));text-align:center;box-shadow:0 12px 40px rgba(0,0,0,.5)}
+#overlay h2{margin:0 0 8px;font-size:20px}
+#overlay p{margin:6px 0;color:var(--dim);font-size:14px;line-height:1.65}
+#overlay p b{color:var(--fg)}
+#overlay .big{font-size:38px;font-weight:800;color:var(--fg);font-variant-numeric:tabular-nums;margin:4px 0}
+#overlay .rec{color:var(--acc);font-weight:700}
+#overlay .btns{display:flex;gap:8px;justify-content:center;margin-top:14px;flex-wrap:wrap}
+#overlay .keys{font-size:12px;color:var(--dim);margin-top:12px;line-height:1.9}
+#overlay .stages{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+#overlay .stages button{text-align:left;padding:7px 9px;line-height:1.35;font-size:13px}
+/* 面選び: メニューを画面の下に横長に置き、上に盤を小さく見せる */
+#overlay.sel{top:auto;bottom:10px;transform:translateX(-50%);width:min(920px,calc(100vw - 20px));padding:10px 14px 8px}
+#overlay.sel h2{font-size:16px;margin:0 0 2px}
+#overlay.sel p{margin:0;font-size:12.5px}
+#overlay.sel .stages{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-top:8px}
+#overlay.sel .keys{margin-top:6px}
+#overlay .stages button b{color:var(--acc);margin-right:4px}
+#overlay .stages button small{display:block;color:var(--dim);font-size:11px}
+#overlay .stages button.sel{outline:2px solid var(--acc);background:#3a4258}
+@media (max-width:520px){#overlay .stages,#overlay.sel .stages{grid-template-columns:repeat(2,1fr)}}
+@media (max-height:500px){#overlay.sel .stages{grid-template-columns:repeat(5,1fr);gap:4px}#overlay.sel .stages button{padding:4px 6px;font-size:12px}#overlay.sel .stages button small{display:none}#overlay.sel .keys{display:none}}
+#meter{position:fixed;left:12px;bottom:12px;width:160px;height:160px;pointer-events:none}
+@media (max-height:500px){#meter{width:104px;height:104px;left:6px;bottom:6px}.hud .time{font-size:22px}#overlay{padding:12px 18px}#overlay p{margin:4px 0;font-size:13px}}
+#toast{position:fixed;left:50%;top:16%;transform:translateX(-50%);background:rgba(0,0,0,.7);padding:8px 18px;border-radius:20px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+#panel{position:fixed;top:0;right:0;bottom:0;width:330px;max-width:94vw;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px 28px;overflow-y:auto;transform:translateX(105%);transition:transform .2s;font-size:13px}
+#panel.open{transform:none}
+@media (min-width:760px){body.panel-open #overlay{left:calc((100vw - 330px) / 2)}}
+#panel .ph{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
+#panel .ph b{font-size:16px}
+#panel .sec{margin:14px 0 6px;color:var(--acc);font-weight:700;font-size:12px;letter-spacing:.05em}
+#panel .row{display:flex;gap:6px;flex-wrap:wrap}
+#panel .sl{display:grid;grid-template-columns:1fr auto;gap:2px 8px;margin-top:8px}
+#panel .sl output{font-variant-numeric:tabular-nums;color:var(--fg)}
+#panel .sl input{grid-column:1/3;width:100%}
+#panel .note{margin:2px 0 0;color:var(--dim);font-size:11.5px;line-height:1.5}
+#panel label.ck{display:flex;gap:8px;align-items:center;margin-top:6px}
+#panel select{font:inherit;background:#2a3040;color:var(--fg);border:1px solid #3d4558;border-radius:6px;padding:4px 6px}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div class="hud">
+  <div class="stage" id="hStage"></div>
+  <div class="time" id="hTime">0.00</div>
+  <div class="sub" id="hSub"></div>
+</div>
+
+<div class="bar">
+  <span class="status" id="status"></span>
+  <button id="btnConnect">コントローラーを接続</button>
+  <button id="btnSettings">設定</button>
+</div>
+
+<div id="overlay"><h2>Gravity in Hand</h2><p>読み込み中…</p></div>
+<canvas id="meter" width="320" height="320"></canvas>
+<div id="toast"></div>
+<div id="panel"></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* =====================================================================
+   Gravity in Hand（かたむけ迷路）
+   ・プロコンの姿勢（重力の向き）を盤の傾きに写す「位置制御」
+   ・物理では盤を回さず、重力ベクトルの向きだけを回す（Monkey Ball / Neverball 方式）
+   ・盤が傾いて見えるのは描画だけ（見た目の倍率は物理と別に調整できる）
+   ===================================================================== */
+
+const $ = s => document.querySelector(s);
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const load = (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
+
+/* ---------- 設定（localStorage に保存） ---------- */
+const DEFAULTS = {
+  gain: 2.0,      // 手の傾き × gain = 盤の傾き（原点での傾き）
+  maxTilt: 120,   // 盤の最大傾斜 [°]（20〜120。SMB 23°, Neverball 20°）。90°を超えると盤が裏返り、玉が離れる
+  tau: 60,        // 目標角への一次遅れ [ms]（SMB ≈75, Neverball 50）
+  tighten: 1.0,   // 中立付近の手ブレ吸収 [°]（手の傾きがこれ未満なら弱める）
+  visual: 0.6,    // 見た目の傾き倍率（SMB 0.6）
+  damp: 0.6,      // 転がりの減衰 k [1/s]（SMB 相当 0.6、2〜3 で速度制御寄り）
+  grav: 1.0,      // 重力の倍率（転がる速さ）
+  circle: true,   // 斜めも同じ上限（円で制限）
+  input: 'gyro',  // コントローラー接続時: gyro / stick
+  invX: false, invY: false, swap: false,
+  sound: true,
+  ver: 3,          // 設定の版（下の読み込み処理を参照）
+  fling: 0.12,     // 激しく動かしたときの跳ね上げの強さ（盤面の加速度に掛ける。0 で跳ねない）。0.12: ゆっくり〜普通の操作では浮かず、一瞬で大きく振ると枠の外へ
+  rumble: true,     // 振動（Switch Pro 互換のみ）
+  rumbleGain: 1.0,  // 振動の強さ
+  rumblePan: 0.6,   // 左右の振動で玉の位置を伝える度合い
+  rumbleMode: 'both', // 強弱のつけ方: amp＝振幅 / pulse＝オンオフの間隔 / both＝両方（rumbleRoll のときだけ）
+  rumbleRoll: false,  // 転がり・ジャンプ・着地・チェックポイントでも震える（強弱が出る機種向け）。切ると出来事だけ
+  jump: true,       // コントローラーを上に振って跳ぶ
+  jumpTh: 0.55,     // 振り上げのしきい値 [m/s]（推定した上向きの速さ）
+  jumpH: 1.0,       // 跳ぶ高さの倍率
+  wallFric: 0.05,   // 壁の摩擦（ぶつかった強さに比例して接線方向の速さを減らす係数）
+};
+const savedSettings = load('tiltmaze.settings', {});
+const S = { ...DEFAULTS, ...savedSettings };
+// 設定の版: 2 = 最大傾斜の既定を 50° に変えた版。古い保存値（20°など）はここで 50° に置き換える
+// 版 2: 最大傾斜の既定を 50° に。版 3: 最大 120° まで傾けられるようにし、既定を 120° に
+if ((savedSettings.ver || 1) < 3) S.maxTilt = 120;
+S.ver = 3;
+S.maxTilt = clamp(S.maxTilt, 20, 120);
+const saveSettings = () => save('tiltmaze.settings', S);
+
+/* ---------- 物理の定数（盤の単位 ≒ m） ---------- */
+const CELL = 0.05;        // マップ1マス
+const BALL_R = 0.02;
+const HOLE_R = 0.03;
+const GOAL_R = 0.034;
+const WALL_H = 0.041;       // 壁・仕切りの高さ（2026-11-30 に 0.082 → 半分）。ジャンプや跳ね上げで越えられる
+const G_BASE = 1.6;       // 重力 [単位/s²]。g/r = 80（SMB ≈71、Marble Blast 100 の間。転がり慣性 5/7 を含めた値）
+const STEP = 1 / 240;     // 固定ステップ
+const RESTITUTION = 0.5;  // 壁の反発（SMB 0.5）
+const VMAX = 2.0;         // 速度上限（1ステップ 8.3mm < 半径、すり抜けない）
+const JUMP_H = 0.06;      // ジャンプの高さ（玉の下端）。2026-11-29 に 0.03 → 0.06（2倍）。壁（0.041）より高いので壁を跳び越えられる
+const JUMP_MAX = 0.072;
+const OUT_H = 0.35;
+const ROOF_T = 0.012;     // トンネルの屋根の厚み（屋根は壁の上に載る）
+const SS_MAX = 12 * D2R;  // シーソーの最大の傾き（端が床に着く角度）
+const SS_K = 180;         // シーソーが玉の重みで回る強さ [rad/s² / m]
+const SS_D = 4;           // シーソーの回転の減衰
+const SS_T = 0.014;       // シーソーの板の厚み       // 盤からこれ以上離れたら場外（盤が裏返って玉が離れたとき）
+
+/* ---------- ステージ（# 壁 / o 穴 / S スタート / G ゴール。上が奥） ---------- */
+const STAGES = [
+  { name: 'かたむけてみよう', map: [
+    '########################',
+    '#......................#',
+    '#..G...................#',
+    '#......................#',
+    '#......................#',
+    '#.....o..........o.....#',
+    '#......................#',
+    '#......................#',
+    '#..........##..........#',
+    '#..........##..........#',
+    '#......................#',
+    '#......................#',
+    '#.....o..........o.....#',
+    '#......................#',
+    '#......................#',
+    '#..................S...#',
+    '#......................#',
+    '########################'] },
+  { name: 'ジグザグ', map: [
+    '########################',
+    '#.G....................#',
+    '#......................#',
+    '#......o...............#',
+    '#############.....o....#',
+    '#......................#',
+    '#...o..................#',
+    '#......................#',
+    '#........###############',
+    '#......................#',
+    '#..o...................#',
+    '#.......o..........o...#',
+    '#############..........#',
+    '#......................#',
+    '#..........o...........#',
+    '#......................#',
+    '#...................S..#',
+    '########################'] },
+  // 2026-11-30: 壁伝いに転がすと抜けられたので、通路ごとに「両側の壁にぴったり付いた穴の組」と
+  // 「真ん中の穴」を1つずつ置き、壁際と真ん中を縫うように進ませる（穴 25 → 14 に減らした）
+  { name: '四つの通路', map: [
+    '########################',
+    '#.....#...........#....#',
+    '#..G..#...........#..S.#',
+    '#.....#...........#....#',
+    '#.....#.....#.....#....#',
+    '#..o..#o...o#..o..#....#',
+    '#.....#.....#.....#o..o#',
+    '#.....#.....#.....#....#',
+    '#.....#.....#.....#....#',
+    '#o...o#.....#.....#....#',
+    '#.....#..o..#o...o#.o..#',
+    '#.....#.....#.....#....#',
+    '#.....#.....#.....#....#',
+    '#.....#.....#.....#....#',
+    '#...........#..........#',
+    '#...........#..........#',
+    '#.....o.....#.....o....#',
+    '########################'] },
+  // = 溝（ジャンプで越える）/ C チェックポイント（落ちたらここから）
+  { name: 'とびこえろ', hint: '<b>溝（細長い穴）</b>はジャンプで跳び越える。コントローラーを<b>上にクイッと振る</b>と跳ぶ（<kbd>B</kbd>・<kbd>Space</kbd>・クリックでも可）。', map: [
+    '########################',
+    '#.......==...o.........#',
+    '#.......==..........G..#',
+    '#.C.....==...o...o.....#',
+    '#.......==.............#',
+    '#...####################',
+    '#.....==......=........#',
+    '#.....==......=........#',
+    '#.....==......=........#',
+    '#.....==......=........#',
+    '#.....==......=......C.#',
+    '####################...#',
+    '#.........=............#',
+    '#.........=.....o......#',
+    '#.S.......=............#',
+    '#.........=.....o......#',
+    '#.........=............#',
+    '########################'] },
+  // ---- 2026-11-30 追加: 周りの壁がない / トンネル / 一本橋 / シーソー / 動く壁 ----
+  // T トンネル（屋根つきの通路。中では玉が見えない）。シーソーと動く壁はマス目の範囲で指定する
+  { name: 'ふちなし', hint: '<b>まわりに壁がない</b>。端から転がり出ると場外。', map: [
+    '........................',
+    '.S......................',
+    '........................',
+    '......########..........',
+    '...o.........#......o...',
+    '.............#..........',
+    '......o......#..........',
+    '.............#....o.....',
+    '...#######...#..........',
+    '.........#..............',
+    '.........#.....o....#...',
+    '..o......#..........#...',
+    '.........#..........#...',
+    '......o..#########..#...',
+    '....................#...',
+    '..............o.....#.G.',
+    '........................',
+    '........................'] },
+  { name: 'トンネル', hint: '曲がりくねった<b>トンネル</b>の中では玉が見えない（天井があるのでジャンプもできない）。屋根の形と音を頼りに抜けよう。', map: [
+    '########################',
+    '#S..........o..........#',
+    '#......o...............#',
+    '#...............o......#',
+    '###################TT###',
+    '#####TTTTTTTTTTTTTTTT###',
+    '#####TTTTTTTTTTTTTTTT###',
+    '#####TT#################',
+    '#####TTTTTTTTTTTTT######',
+    '#####TTTTTTTTTTTTT######',
+    '################TT######',
+    '#......########........#',
+    '#......##TTTTT#....o...#',
+    '#.G....##TTTTT#........#',
+    '#......##TT#TT#..o.....#',
+    '#...o..TTTT#TTT........#',
+    '#......TTTT#TTT........#',
+    '########################'] },
+  { name: '一本橋', hint: '谷に渡した<b>一本橋</b>を落ちずに渡る。まわりに壁はない。', map: [
+    '........................',
+    '..S.....................',
+    '........................',
+    '........................',
+    '===================.====',
+    '===================.====',
+    '===================.====',
+    '===================.====',
+    '........................',
+    '....o..............C....',
+    '........................',
+    '====.===================',
+    '====.===================',
+    '====.===================',
+    '........................',
+    '...........o............',
+    '...................G....',
+    '........................'] },
+  { name: 'シーソー', hint: '<b>シーソー</b>は低い側から乗る。真ん中を越えると反対側が下がる。高い側からは乗れない。', map: [
+    '########################',
+    '#....====......====....#',
+    '#.S..====......====....#',
+    '#....====......====....#',
+    '#....====......====....#',
+    '#....====......====....#',
+    '#..o.====..o...====..o.#',
+    '#....====......====....#',
+    '#....====..C...====....#',
+    '#....====......====....#',
+    '#....====......====....#',
+    '#....====......====....#',
+    '#....====......====....#',
+    '#....====...o..====....#',
+    '#....====......====..o.#',
+    '#....====......====..G.#',
+    '#....====......====....#',
+    '########################'],
+    seesaws: [{ c0: 4, r0: 11, c1: 9, r1: 12 }, { c0: 14, r0: 4, c1: 19, r1: 5 }] },
+  { name: 'うごく壁', hint: '<b>動く壁</b>に押される。壁と壁のあいだに挟まれるとやり直し。', map: [
+    '########################',
+    '#S.....................#',
+    '#.......o..............#',
+    '#......................#',
+    '#############......#####',
+    '#......................#',
+    '#......................#',
+    '#......................#',
+    '#####......#############',
+    '#......................#',
+    '#...o.......o.......o..#',
+    '#......................#',
+    '#############.....######',
+    '#......................#',
+    '#...o..................#',
+    '#......................#',
+    '#...................G..#',
+    '########################'],
+    movers: [
+      { c0: 13, r0: 4, c1: 14, r1: 4, axis: 'x', travel: 4, period: 2.6, phase: 0 },          // 上の門
+      { c0: 3, r0: 5, c1: 4, r1: 7, axis: 'x', travel: 14, period: 5.0, phase: 0 },          // 2段目を横切る押し出し
+      { c0: 2, r0: 9, c1: 2, r1: 11, axis: 'x', travel: 8, period: 3.0, phase: 0 },          // 3段目の左
+      { c0: 13, r0: 9, c1: 13, r1: 11, axis: 'x', travel: 8, period: 3.4, phase: Math.PI },  // 3段目の右
+      { c0: 13, r0: 12, c1: 14, r1: 12, axis: 'x', travel: 3, period: 2.2, phase: 1 },       // 下の門
+      { c0: 6, r0: 15, c1: 7, r1: 16, axis: 'x', travel: 12, period: 4.0, phase: 0.5 },      // ゴール前の押し出し
+    ] },
+];
+
+function parseStage(def) {
+  const rows = def.map, H = rows.length, W = rows[0].length;
+  const cx = c => (c + 0.5 - W / 2) * CELL, cz = r => (r + 0.5 - H / 2) * CELL;
+  const X0 = c => (c - W / 2) * CELL, Z0 = r => (r - H / 2) * CELL;
+  const walls = [], holes = [], rects = [], pits = [], checks = [];
+  let start = { x: 0, z: 0 }, goal = { x: 0, z: 0 };
+  rows.forEach((row, r) => {
+    if (row.length !== W) console.warn('[stage] 行の長さが違います', def.name, r, row.length);
+    [...row].forEach((ch, c) => {
+      if (ch === '#') walls.push({ x: cx(c), z: cz(r), edge: r === 0 || c === 0 || r === H - 1 || c === W - 1 });
+      else if (ch === 'o') {
+        // 壁に接する穴は、穴の縁が壁の面にちょうど接するまで壁から離す（壁の下に食い込まない）。
+        // 壁に沿って転がる玉（中心が壁から半径ぶん）は穴の中心から 1.1cm 以内を通るので必ず落ちる
+        const nud = HOLE_R - CELL / 2 + 0.0005, isWall = (rr, cc) => rows[rr] && rows[rr][cc] === '#';
+        let x = cx(c), z = cz(r);
+        if (isWall(r, c - 1)) x += nud; if (isWall(r, c + 1)) x -= nud;
+        if (isWall(r - 1, c)) z += nud; if (isWall(r + 1, c)) z -= nud;
+        holes.push({ x, z });
+      }
+      else if (ch === 'S') start = { x: cx(c), z: cz(r) };
+      else if (ch === 'G') goal = { x: cx(c), z: cz(r) };
+      else if (ch === 'C') checks.push({ x: cx(c), z: cz(r), hit: false });
+    });
+  });
+  // 溝: 横の連なりを作り、同じ幅の行が続けば縦にまとめる（溝1本 = 長方形1つ）
+  const isP = (r, c) => rows[r] && rows[r][c] === '=';
+  let open = [];
+  for (let r = 0; r <= H; r++) {
+    const runs = [];
+    for (let c = 0; c < W && r < H;) {
+      if (!isP(r, c)) { c++; continue; }
+      let c1 = c; while (isP(r, c1 + 1)) c1++;
+      runs.push([c, c1]); c = c1 + 1;
+    }
+    const next = [];
+    for (const [c0, c1] of runs) {
+      const o = open.find(p => p.c0 === c0 && p.c1 === c1);
+      if (o) { o.r1 = r; next.push(o); open = open.filter(p => p !== o); } else next.push({ c0, c1, r0: r, r1: r });
+    }
+    for (const p of open) pits.push({ x0: X0(p.c0), x1: X0(p.c1 + 1), z0: Z0(p.r0), z1: Z0(p.r1 + 1), bW: p.c0 === 0, bE: p.c1 === W - 1, bN: p.r0 === 0, bS: p.r1 === H - 1 });
+    open = next;
+  }
+  // 当たり判定: 横方向の最長の連なり＋縦方向の最長の連なり（重なってよい）
+  // → 平らな壁面は必ず1枚の箱で覆われ、継ぎ目で玉が引っかからない
+  const isW = (r, c) => r >= 0 && r < H && c >= 0 && c < W && rows[r][c] === '#';
+  for (let r = 0; r < H; r++) for (let c = 0; c < W;) {
+    if (!isW(r, c)) { c++; continue; }
+    let c1 = c; while (isW(r, c1 + 1)) c1++;
+    rects.push({ x0: X0(c), x1: X0(c1 + 1), z0: Z0(r), z1: Z0(r + 1) });
+    c = c1 + 1;
+  }
+  for (let c = 0; c < W; c++) for (let r = 0; r < H;) {
+    if (!isW(r, c)) { r++; continue; }
+    let r1 = r; while (isW(r1 + 1, c)) r1++;
+    if (r1 > r) rects.push({ x0: X0(c), x1: X0(c + 1), z0: Z0(r), z1: Z0(r1 + 1) });
+    r = r1 + 1;
+  }
+  // 描画用の壁の板（重ならない長方形）: 外枠を先に、残りは横に2マス以上 → 縦の順にまとめる
+  const edgeCell = (r, c) => r === 0 || c === 0 || r === H - 1 || c === W - 1;
+  const used = rows.map(() => new Array(W).fill(false)), wallBoxes = [];
+  const addBox = (r0, c0, r1, c1, frame) => {
+    wallBoxes.push({ x0: X0(c0), x1: X0(c1 + 1), z0: Z0(r0), z1: Z0(r1 + 1), frame, vert: r1 - r0 > c1 - c0 });
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) used[r][c] = true;
+  };
+  const runs = (cells, minLen, frame) => {   // cells: 並んだマスの列 [[r, c], ...]
+    let i = 0;
+    while (i < cells.length) {
+      const [r, c] = cells[i];
+      if (!isW(r, c) || used[r][c]) { i++; continue; }
+      let j = i; while (j + 1 < cells.length && isW(...cells[j + 1]) && !used[cells[j + 1][0]][cells[j + 1][1]]) j++;
+      if (j - i + 1 >= minLen) addBox(Math.min(r, cells[j][0]), Math.min(c, cells[j][1]), Math.max(r, cells[j][0]), Math.max(c, cells[j][1]), frame);
+      i = j + 1;
+    }
+  };
+  const rowCells = (r, c0, c1) => Array.from({ length: c1 - c0 + 1 }, (_, k) => [r, c0 + k]);
+  const colCells = (c, r0, r1) => Array.from({ length: r1 - r0 + 1 }, (_, k) => [r0 + k, c]);
+  runs(rowCells(0, 0, W - 1), 1, true); runs(rowCells(H - 1, 0, W - 1), 1, true);
+  runs(colCells(0, 1, H - 2), 1, true); runs(colCells(W - 1, 1, H - 2), 1, true);
+  for (let r = 1; r < H - 1; r++) runs(rowCells(r, 1, W - 2), 2, false);
+  for (let c = 1; c < W - 1; c++) runs(colCells(c, 1, H - 2), 1, false);
+  // トンネルの屋根: T のマスだけを覆う（両側の壁の上に載る）→ 曲がりくねった形がそのまま濃い色の屋根として見え、
+  // 通路のあいだの壁は明るい色のまま残る。
+  // 重なると上面がちらつくので、横の連なり → 同じ幅の行を縦にまとめて、重ならない長方形にする
+  const tunnels = [], roofs = [];
+  {
+    const isT = (r, c) => rows[r] && rows[r][c] === 'T';
+    const isRoof = isT;
+    let op = [];
+    for (let r = 0; r <= H; r++) {
+      const rs = [];
+      for (let c = 0; c < W && r < H;) { if (!isRoof(r, c)) { c++; continue; } let c1 = c; while (c1 + 1 < W && isRoof(r, c1 + 1)) c1++; rs.push([c, c1]); c = c1 + 1; }
+      const nx = [];
+      for (const [c0, c1] of rs) { const o = op.find(q => q.c0 === c0 && q.c1 === c1); if (o) { o.r1 = r; nx.push(o); op = op.filter(q => q !== o); } else nx.push({ c0, c1, r0: r, r1: r }); }
+      for (const q of op) tunnels.push(q);
+      op = nx;
+    }
+    for (const q of tunnels) roofs.push({ x0: X0(q.c0), x1: X0(q.c1 + 1), z0: Z0(q.r0), z1: Z0(q.r1 + 1), vert: q.r1 - q.r0 > q.c1 - q.c0 });
+  }
+  // シーソー: 板の範囲（マス）→ 盤の座標。長い向きが回転の向き、真ん中が支点
+  const seesaws = (def.seesaws || []).map(q => {
+    const x0 = X0(q.c0), x1 = X0(q.c1 + 1), z0 = Z0(q.r0), z1 = Z0(q.r1 + 1), axis = x1 - x0 >= z1 - z0 ? 'x' : 'z';
+    const half = (axis === 'x' ? x1 - x0 : z1 - z0) / 2;
+    return { x0, x1, z0, z1, axis, px: (x0 + x1) / 2, pz: (z0 + z1) / 2, max: SS_MAX, hp: half * Math.sin(SS_MAX), init: q.init != null ? q.init : SS_MAX, phi: q.init != null ? q.init : SS_MAX, w: 0 };
+  });
+  // 動く壁: 最初の位置（マス）・向き・動く量（マス）・周期（秒）
+  const movers = (def.movers || []).map(q => ({ x0: X0(q.c0), x1: X0(q.c1 + 1), z0: Z0(q.r0), z1: Z0(q.r1 + 1), axis: q.axis, travel: q.travel * CELL, period: q.period, phase: q.phase || 0, ox: 0, oz: 0, vx: 0, vz: 0 }));
+  const cellAt = (x, z) => { const c = Math.floor(x / CELL + W / 2), r = Math.floor(z / CELL + H / 2); return rows[r] ? rows[r][c] : undefined; };
+  return { name: def.name, hint: def.hint || '', W, H, rows, width: W * CELL, depth: H * CELL, walls, holes, rects, pits, checks, start, goal, wallBoxes, tunnels, roofs, seesaws, movers, cellAt };
+}
+
+/* =====================================================================
+   入力 1: WebHID（Switch Pro 互換 / DUALSHOCK 4 / DualSense）
+   table-tennis-3d/js/input/hid.js を単一 HTML 用に縮めたもの
+   ===================================================================== */
+const NINTENDO = 0x057e, SONY = 0x054c;
+const SCALE = { switch: { g: 0.070, a: 1 / 4096 }, ds4: { g: 1 / 16.4, a: 1 / 8192 }, ds5: { g: 1 / 16.4, a: 1 / 8192 } };
+// センサー座標 → 本体座標（X=右, Y=上辺の方向, Z=ボタン面の法線）
+const MAP = {
+  switch: [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+  ds4: [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+  ds5: [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+};
+function detectProto(d) {
+  const n = (d.productName || '').toLowerCase();
+  if (d.vendorId === NINTENDO) return 'switch';
+  if (d.vendorId === SONY) return [0x0ce6, 0x0df2].includes(d.productId) ? 'ds5' : 'ds4';
+  if (n.includes('pro controller') || n.includes('joy-con')) return 'switch';
+  if (n.includes('dualsense')) return 'ds5';
+  if (n.includes('dualshock') || n === 'wireless controller') return 'ds4';
+  return null;
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const NOBTN = { a: false, b: false, shoulder: false, plus: false, minus: false, sx: 0, sy: 0 };
+
+/* ---- HD 振動の符号化（dekuNukem/Nintendo_Switch_Reverse_Engineering の rumble_data_table.md）----
+   1つのアクチュエーターにつき 4 バイト: 高い帯域（82〜1252Hz）と低い帯域（41〜626Hz）の周波数・振幅
+   振幅 1.0 を超える値は「アクチュエーターを傷める」とされるので 1.0 で止める */
+const AMP_LOW = [0, 0.007843, 0.011823, 0.014061, 0.016720, 0.019885, 0.023648, 0.028123, 0.033442, 0.039771, 0.047296, 0.056246, 0.066886, 0.079542, 0.094592, 0.112491];
+const AMP_TAB = Array.from({ length: 101 }, (_, i) => (i < 16 ? AMP_LOW[i] : i < 32 ? 2 ** (i / 16) / 17 : 2 ** (i / 32) / 8.7));
+function ampIdx(a) {
+  if (!(a > 0)) return 0;
+  a = Math.min(a, 1.0);
+  let lo = 0, hi = 100;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (AMP_TAB[m] <= a) lo = m; else hi = m; }
+  return a - AMP_TAB[lo] < AMP_TAB[hi] - a ? lo : hi;
+}
+const freqCode = f => Math.round(Math.log2(f / 10) * 32);
+function encodeSide(s) {   // s = { hf, ha, lf, la }（Hz と 0〜1）
+  const hf = (clamp(freqCode(clamp(s.hf, 82, 1252)), 0x61, 0xdf) - 0x60) * 4;
+  const lf = clamp(freqCode(clamp(s.lf, 41, 626)), 0x41, 0xbf) - 0x40;
+  const hi = ampIdx(s.ha), li = ampIdx(s.la);
+  return [hf & 0xff, ((hi * 2) & 0xfe) | ((hf >> 8) & 0x01), lf | ((li & 1) << 7), 0x40 + (li >> 1)];
+}
+const RUMBLE_OFF = { hf: 320, ha: 0, lf: 160, la: 0 };   // = 00 01 40 40
+
+class HidPad {
+  constructor(onImu) {
+    this.onImu = onImu; this.dev = null; this.proto = null; this.listeners = [];
+    this.btn = { ...NOBTN }; this.pkt = 0;
+    this._onReport = e => this.onReport(e);
+    if (this.supported) navigator.hid.addEventListener('disconnect', e => {
+      if (e.device === this.dev) { this.dev = null; this.emit('disconnect'); }
+    });
+  }
+  get supported() { return 'hid' in navigator; }
+  get connected() { return !!this.dev; }
+  get name() { return this.dev ? (this.dev.productName || 'コントローラー') : ''; }
+  on(fn) { this.listeners.push(fn); }
+  emit(t) { for (const f of this.listeners) f(t); }
+  async autoConnect() {
+    if (!this.supported) return false;
+    const d = (await navigator.hid.getDevices()).find(x => detectProto(x));
+    if (!d) return false;
+    await this.open(d); return true;
+  }
+  async request() {
+    const ds = await navigator.hid.requestDevice({ filters: [{ vendorId: NINTENDO }, { vendorId: SONY }] });
+    const d = ds.find(x => x.collections.some(c => c.inputReports && c.inputReports.length)) || ds[0];
+    if (d) await this.open(d);
+  }
+  async open(d) {
+    if (this.dev) { this.dev.removeEventListener('inputreport', this._onReport); try { await this.dev.close(); } catch {} this.dev = null; }
+    if (!d.opened) await d.open();
+    this.dev = d; this.proto = detectProto(d) || 'switch';
+    this.lastT = 0; this.dtEma = 0; this.zeroRun = 0; this.retry = 0;
+    this.rLen = 0; this.rOk = 0; this.rFail = 0; this.rumbleOff = false; this.rSending = false;
+    const sc = SCALE[this.proto];
+    this.gScale = [sc.g, sc.g, sc.g]; this.aScale = [sc.a, sc.a, sc.a];
+    d.addEventListener('inputreport', this._onReport);
+    this.emit('connect');
+    const ids = kind => [...new Set(d.collections.flatMap(c => (c[kind] || []).map(r => r.reportId)))];
+    this.outIds = ids('outputReports');
+    try {
+      if (this.proto === 'switch') await this.initSwitch(this.outIds);
+      else for (const id of [0x05, 0x02, 0x12]) { try { await d.receiveFeatureReport(id); } catch {} }
+    } catch (e) { console.warn('[pad] 初期化に失敗', e); }
+  }
+  async sub(cmd, args = []) {
+    const data = new Uint8Array(48);
+    data[0] = this.pkt++ & 0x0f;
+    data.set([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40], 1);
+    data[9] = cmd; data.set(args, 10);
+    await this.dev.sendReport(0x01, data);
+  }
+  async initSwitch(outIds) {
+    if (outIds.includes(0x80)) for (const c of [0x02, 0x03, 0x02, 0x04]) { await this.dev.sendReport(0x80, new Uint8Array([c])); await sleep(40); }
+    await this.sub(0x03, [0x30]); await sleep(60);   // フル入力レポート
+    await this.sub(0x40, [0x01]); await sleep(60);   // IMU 有効
+    await this.sub(0x48, [0x01]); await sleep(60);   // 振動を有効化
+    await this.sub(0x30, [0x01]); await sleep(60);   // プレイヤーランプ
+    await this.sub(0x10, [0x20, 0x60, 0x00, 0x00, 0x18]); // 工場校正値（SPI 0x6020）
+  }
+  // 初期化をやり直す（ジャイロの値が来なくなったとき用）
+  async reinit() {
+    if (!this.dev || this.proto !== 'switch') return false;
+    this.zeroRun = 0; this.retry = 0;
+    try { await this.initSwitch(this.outIds || []); return true; } catch (e) { console.warn('[pad] 初期化のやり直しに失敗', e); return false; }
+  }
+  // 出力レポートの長さ（ディスクリプタから）
+  outLen(id) {
+    for (const c of this.dev.collections) for (const r of (c.outputReports || []))
+      if (r.reportId === id) return Math.ceil(r.items.reduce((s, it) => s + it.reportSize * it.reportCount, 0) / 8);
+    return 0;
+  }
+  get canRumble() { return this.connected && this.proto === 'switch' && !this.rumbleOff; }
+  // 振動だけのレポート 0x10。前の送信が終わっていなければ捨てる（Bluetooth で溜まらないように）
+  rumble(L, R) {
+    if (!this.canRumble || this.rSending) return false;
+    const n = this.rLen || (this.rLen = this.outLen(0x10) || 48);
+    const data = new Uint8Array(n);
+    data[0] = this.pkt++ & 0x0f;
+    data.set(encodeSide(L), 1); data.set(encodeSide(R), 5);
+    this.rSending = true;
+    const dev = this.dev;
+    dev.sendReport(0x10, data).then(() => { this.rOk++; this.rFail = 0; }).catch(e => {
+      if (dev !== this.dev) return;
+      this.rFail++;
+      if (this.rFail === 1) console.warn('[pad] 振動の送信に失敗', e);
+      if (this.rFail >= 8) { this.rumbleOff = true; this.emit('rumble-off'); }
+    }).finally(() => { this.rSending = false; });
+    return true;
+  }
+  parseSpi(dv) {
+    if (dv.getUint32(14, true) !== 0x6020) return;
+    const r = k => dv.getInt16(19 + k * 2, true);
+    const ao = [r(0), r(1), r(2)], as = [r(3), r(4), r(5)], go = [r(6), r(7), r(8)], gs = [r(9), r(10), r(11)];
+    const g = gs.map((s, i) => 936 / (s - go[i])), a = as.map((s, i) => 4 / (s - ao[i]));
+    if (g.every(v => v > 0.02 && v < 0.3)) this.gScale = g;
+    if (a.every(v => v > 0.0001 && v < 0.001)) this.aScale = a;
+    console.info('[pad] IMU 校正値', { g, a });
+  }
+  onReport(e) {
+    const id = e.reportId, dv = e.data;
+    let s = null;
+    if (this.proto === 'switch') {
+      if (id >= 0x30 && id <= 0x33 && dv.byteLength >= 48) { this.btnSwitch(dv); s = this.imuSwitch(dv); }
+      else if (id === 0x21 && dv.byteLength >= 11) {
+        this.btnSwitch(dv);
+        if (dv.byteLength >= 43 && dv.getUint8(13) === 0x10) this.parseSpi(dv);
+      }
+    } else if (this.proto === 'ds4') {
+      const o = id === 0x01 ? 0 : id === 0x11 ? 2 : -1;
+      if (o >= 0 && dv.byteLength >= o + 7) this.btnSony(dv, o, o + 4, o + 5);
+      if (id === 0x01 && dv.byteLength >= 24) s = this.imuSony(dv, 12, 18, SCALE.ds4);
+      else if (id === 0x11 && dv.byteLength >= 26) s = this.imuSony(dv, 14, 20, SCALE.ds4);
+    } else if (this.proto === 'ds5') {
+      if (id === 0x01 && dv.byteLength >= 27) { this.btnSony(dv, 0, 7, 8); s = this.imuSony(dv, 15, 21, SCALE.ds5); }
+      else if (id === 0x31 && dv.byteLength >= 28) { this.btnSony(dv, 1, 8, 9); s = this.imuSony(dv, 16, 22, SCALE.ds5); }
+    }
+    if (s && s.length) {
+      const now = e.timeStamp || performance.now();
+      let dt = this.lastT ? (now - this.lastT) / 1000 : 1 / 60;
+      this.lastT = now;
+      if (dt > 0.1) dt = this.dtEma || 1 / 60;
+      this.dtEma = this.dtEma ? this.dtEma * 0.9 + Math.max(dt, 0.001) * 0.1 : dt;
+      const per = this.dtEma / s.length;
+      for (const x of s) this.onImu(x.g, x.a, per);
+    }
+  }
+  btnSwitch(dv) {
+    const r = dv.getUint8(2), m = dv.getUint8(3), l = dv.getUint8(4);
+    const lx = dv.getUint8(5) | ((dv.getUint8(6) & 0x0f) << 8);
+    const ly = (dv.getUint8(6) >> 4) | (dv.getUint8(7) << 4);
+    let sx = clamp((lx - 2048) / 1500, -1, 1), sy = clamp((ly - 2048) / 1500, -1, 1);
+    if (l & 0x04) sx = 1; if (l & 0x08) sx = -1; if (l & 0x02) sy = 1; if (l & 0x01) sy = -1; // 十字キー
+    this.btn = {
+      a: !!(r & 0x0a),                         // A / X
+      b: !!(r & 0x05),                         // B / Y
+      shoulder: !!(r & 0xc0) || !!(l & 0xc0),  // R ZR L ZL
+      plus: !!(m & 0x02), minus: !!(m & 0x01),
+      sx, sy,
+    };
+  }
+  btnSony(dv, o, bFace, bShoulder) {
+    const b4 = dv.getUint8(bFace), b5 = dv.getUint8(bShoulder), hat = b4 & 0x0f;
+    let sx = clamp((dv.getUint8(o) - 128) / 127, -1, 1), sy = clamp(-(dv.getUint8(o + 1) - 128) / 127, -1, 1);
+    if (hat === 0 || hat === 1 || hat === 7) sy = 1;
+    if (hat >= 3 && hat <= 5) sy = -1;
+    if (hat >= 1 && hat <= 3) sx = 1;
+    if (hat >= 5 && hat <= 7) sx = -1;
+    this.btn = { a: !!(b4 & 0x60), b: !!(b4 & 0x90), shoulder: !!(b5 & 0x0f), plus: !!(b5 & 0x20), minus: !!(b5 & 0x10), sx, sy };
+  }
+  imuSwitch(dv) {
+    const out = [];
+    for (let i = 0; i < 3; i++) {
+      const o = 12 + i * 12;
+      const a = [0, 1, 2].map(k => dv.getInt16(o + k * 2, true));
+      const g = [0, 1, 2].map(k => dv.getInt16(o + 6 + k * 2, true));
+      if (a.every(v => v === 0) && g.every(v => v === 0)) continue;
+      out.push({ g: g.map((v, k) => v * this.gScale[k]), a: a.map((v, k) => v * this.aScale[k]) });
+    }
+    if (!out.length) {
+      // IMU が全ゼロ: Chrome 内蔵の Gamepad ドライバなどに止められた可能性 → 有効化を送り直す
+      this.zeroRun++;
+      if (this.zeroRun % 90 === 0 && this.dev) { this.retry++; this.sub(0x03, [0x30]).then(() => sleep(40)).then(() => this.sub(0x40, [0x01])).catch(() => {}); }
+      return null;
+    }
+    this.zeroRun = 0;
+    return out;
+  }
+  imuSony(dv, gOff, aOff, sc) {
+    const g = [0, 1, 2].map(k => dv.getInt16(gOff + k * 2, true));
+    const a = [0, 1, 2].map(k => dv.getInt16(aOff + k * 2, true));
+    if (g.every(v => v === 0) && a.every(v => v === 0)) return null;
+    return [{ g: g.map(v => v * sc.g), a: a.map(v => v * sc.a) }];
+  }
+}
+
+/* =====================================================================
+   姿勢推定（Mahony）→ 本体座標での「上」方向（重力の逆）
+   yaw は使わないので、yaw のドリフトは盤の傾きに影響しない
+   ===================================================================== */
+const mulMV = (M, v) => [0, 1, 2].map(i => M[i][0] * v[0] + M[i][1] * v[1] + M[i][2] * v[2]);
+const qnorm = q => { const n = Math.hypot(q[0], q[1], q[2], q[3]) || 1; return [q[0] / n, q[1] / n, q[2] / n, q[3] / n]; };
+const IDENT = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+// 振り上げの判定（プロコンと iPhone で共通）。lin = 上向きの加速度 [m/s²]。
+// 漏れのある積分で「上向きの速さ」[m/s] にし、しきい値を超えたら山の頂上で st.onFlick(速さ) を呼ぶ。
+// 速さで判定するので、下へ振って止めたとき（止める瞬間は上向きの加速度）には反応しない。
+function flickUpdate(st, lin, dt) {
+  st.vUp = (st.vUp || 0) * Math.exp(-dt / 0.25) + lin * dt;
+  st.vHold = Math.max(st.vUp, (st.vHold || 0) * Math.exp(-dt / 0.6));
+  const th = S.jumpTh;
+  st.refr = Math.max(0, (st.refr || 0) - dt);
+  if (st.arm) {
+    st.armT += dt; st.peak = Math.max(st.peak, st.vUp);
+    if (st.vUp < st.peak * 0.92 || st.armT > 0.06) {   // 山を越えた（または 60ms 経った）ら跳ぶ
+      st.arm = false; st.refr = 0.35; st.ep = 0;
+      if (st.onFlick) st.onFlick(st.peak);
+    }
+  } else if (st.vUp > th && st.refr <= 0) { st.arm = true; st.peak = st.vUp; st.armT = 0; }
+  else {
+    // しきい値に届かなかった振り（調整用に記録）
+    if (st.vUp > th * 0.3) st.ep = Math.max(st.ep || 0, st.vUp);
+    else if (st.ep > 0) { if (st.ep > th * 0.6 && st.ep <= th && st.onNear) st.onNear(st.ep); st.ep = 0; }
+  }
+}
+
+class Motion {
+  constructor() { this.reset('switch'); }
+  reset(proto) {
+    this.M = MAP[proto] || MAP.switch;
+    this.bias = [0, 0, 0]; this.biasSet = false;
+    this.q = [1, 0, 0, 0]; this.qInit = false; this.initT = 0;
+    this.samples = 0; this._cnt = 0; this.rate = 0; this.lastT = 0;
+    this.ema = null; this.still = { t: 0, n: 0, s: [0, 0, 0] };
+    this.HN = 128; this.hist = new Float32Array(this.HN * 3); this.hi = 0; this.hn = 0;
+    this.fEma = null; this.vUp = 0; this.vHold = 0; this.arm = false; this.peak = 0; this.armT = 0; this.refr = 0; this.ep = 0;
+  }
+  get ready() { return this.qInit && this.samples > 30 && performance.now() / 1000 - this.lastT < 0.3; }
+  onSample(gRaw, aRaw, dt) {
+    this.samples++; this._cnt++; this.lastT = performance.now() / 1000;
+    this.autoBias(gRaw, aRaw, dt);
+    const g = gRaw.map((v, k) => v - this.bias[k]), ab = mulMV(this.M, aRaw);
+    this.fuse(mulMV(this.M, g), ab, dt);
+    const u = this.up(), i = this.hi;
+    this.hist[i * 3] = u[0]; this.hist[i * 3 + 1] = u[1]; this.hist[i * 3 + 2] = u[2];
+    this.hi = (i + 1) % this.HN; this.hn = Math.min(this.HN, this.hn + 1);
+    this.flick(ab, u, dt);
+  }
+  // 上に振る: 上向きの加速度（加速度計の値を姿勢で「上」へ射影し、静止時の約1Gを引く）を
+  // 漏れのある積分で「上向きの速さ」[m/s] にし、しきい値を超えたら山の頂上で onFlick(速さ) を呼ぶ。
+  // 速さで判定するので、下へ振って止めたとき（止める瞬間は上向きの加速度）には反応しない。
+  flick(ab, u, dt) {
+    if (!this.qInit) return;
+    const f = ab[0] * u[0] + ab[1] * u[1] + ab[2] * u[2];            // 上向きの比力 [G]
+    if (this.fEma == null) this.fEma = f;
+    this.fEma += (f - this.fEma) * (1 - Math.exp(-dt / 2));             // ゆっくり追う基準（≈1G、センサーの誤差を吸収）
+    flickUpdate(this, (f - this.fEma) * 9.8, dt);
+  }
+  // 静止している間にジャイロの零点を合わせる（2026-11-30 の書き換えで誤って消していたので戻した）
+  autoBias(g, a, dt) {
+    if (!this.ema) this.ema = g.slice();
+    for (let k = 0; k < 3; k++) this.ema[k] += (g[k] - this.ema[k]) * 0.1;
+    const lim = this.biasSet ? 6 : 25, am = Math.hypot(a[0], a[1], a[2]);
+    const calm = Math.abs(am - 1) < 0.07 && [0, 1, 2].every(k => Math.abs(g[k] - this.ema[k]) < 2.5 && Math.abs(g[k] - this.bias[k]) < lim);
+    const st = this.still;
+    if (!calm) { st.t = 0; st.n = 0; st.s = [0, 0, 0]; return; }
+    st.t += dt; st.n++;
+    for (let k = 0; k < 3; k++) st.s[k] += g[k];
+    if (st.t >= 0.7) {
+      const m = st.s.map(v => v / st.n);
+      this.bias = this.biasSet ? this.bias.map((b, k) => b + (m[k] - b) * 0.5) : m;
+      this.biasSet = true; st.t = 0; st.n = 0; st.s = [0, 0, 0];
+    }
+  }
+  fuse(gDeg, a, dt) {
+    let gx = gDeg[0] * D2R, gy = gDeg[1] * D2R, gz = gDeg[2] * D2R;
+    const an = Math.hypot(a[0], a[1], a[2]);
+    if (!this.qInit) {
+      if (an < 0.3) return;
+      const ax = a[0] / an, ay = a[1] / an, az = a[2] / an;
+      this.q = az < -0.999 ? [0, 1, 0, 0] : qnorm([1 + az, ay, -ax, 0]);
+      this.qInit = true; this.initT = performance.now();
+      return;
+    }
+    const [w, x, y, z] = this.q;
+    if (an > 0.75 && an < 1.25) {  // 振っている最中（加速度が1Gから外れる）は加速度で補正しない
+      const ax = a[0] / an, ay = a[1] / an, az = a[2] / an;
+      const vx = 2 * (x * z - w * y), vy = 2 * (w * x + y * z), vz = w * w - x * x - y * y + z * z;
+      const kp = performance.now() - this.initT < 1500 ? 3 : 0.5;
+      gx += kp * (ay * vz - az * vy); gy += kp * (az * vx - ax * vz); gz += kp * (ax * vy - ay * vx);
+    }
+    const h = 0.5 * dt;
+    this.q = qnorm([
+      w + (-x * gx - y * gy - z * gz) * h,
+      x + (w * gx + y * gz - z * gy) * h,
+      y + (w * gy - x * gz + z * gx) * h,
+      z + (w * gz + x * gy - y * gx) * h,
+    ]);
+  }
+  up() { const [w, x, y, z] = this.q; return [2 * (x * z - w * y), 2 * (w * x + y * z), w * w - x * x - y * y + z * z]; }
+  avgUp(n = 80) {
+    n = Math.min(n, this.hn); if (!n) return null;
+    let sx = 0, sy = 0, sz = 0;
+    for (let k = 0; k < n; k++) { const i = ((this.hi - 1 - k) % this.HN + this.HN) % this.HN; sx += this.hist[i * 3]; sy += this.hist[i * 3 + 1]; sz += this.hist[i * 3 + 2]; }
+    const m = Math.hypot(sx, sy, sz) || 1;
+    return [sx / m, sy / m, sz / m];
+  }
+  tickRate() { this.rate = this._cnt; this._cnt = 0; }
+}
+
+// u（単位ベクトル）を (0,0,1) に写す最短回転（ロドリゲス）。オイラー角の差は使わない
+function rotToZ(u) {
+  const [x, y, z] = u, s = Math.hypot(x, y), c = z;
+  if (s < 1e-6) return c > 0 ? IDENT : [[1, 0, 0], [0, -1, 0], [0, 0, -1]];
+  const kx = y / s, ky = -x / s, C1 = 1 - c;
+  return [
+    [c + kx * kx * C1, kx * ky * C1, ky * s],
+    [kx * ky * C1, c + ky * ky * C1, -kx * s],
+    [-ky * s, kx * s, c],
+  ];
+}
+
+const motion = new Motion();
+const pad = new HidPad((g, a, dt) => motion.onSample(g, a, dt));
+setInterval(() => motion.tickRate(), 1000);
+const calib = { C: null };
+
+/* =====================================================================
+   入力 2: iPhone / iPad の傾きセンサー（DeviceOrientation / DeviceMotion）
+   ・iOS では https のページで、ボタンを押したときに許可を求める必要がある
+   ・beta（前後）と gamma（左右）から「上」方向を本体の座標で作る（本体: X=右, Y=画面の上, Z=画面の手前）
+   ・縦持ち／横持ちは画面の回転角で X と Y を回して合わせる
+   ・振り上げジャンプは「重力を除いた加速度」を上方向へ射影して判定（プロコンと同じ判定）
+   ===================================================================== */
+const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+const hasOrient = typeof DeviceOrientationEvent !== 'undefined';
+const dev = { on: false, asked: false, denied: false, up: [0, 0, 1], upDev: [0, 0, 1], lastT: 0, cnt: 0, rate: 0, HN: 32, hist: [], sign: 0 };
+const screenAngle = () => {
+  const a = screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : (window.orientation || 0);
+  return ((a % 360) + 360) % 360;
+};
+function onOrient(e) {
+  if (e.beta == null || e.gamma == null) return;
+  const b = e.beta * D2R, g = e.gamma * D2R;
+  // 地面の上向き（0,0,1）を本体の座標で表す: R = Rz(α)Rx(β)Ry(γ) の 3 行目
+  const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);
+  dev.upDev = [ux, uy, uz];
+  const th = screenAngle() * D2R, c = Math.cos(th), sn = Math.sin(th);
+  dev.up = [ux * c - uy * sn, ux * sn + uy * c, uz];   // 画面の右・画面の上・手前
+  dev.hist.push(dev.up.slice()); if (dev.hist.length > dev.HN) dev.hist.shift();
+  dev.lastT = performance.now(); dev.cnt++; dev.on = true;
+}
+function onMotionEv(e) {
+  const a = e.acceleration, ag = e.accelerationIncludingGravity, u = dev.upDev;
+  if (!a || a.x == null || !dev.on) return;
+  // 加速度の符号の向きを確かめる（仕様では、重力込み − 重力なし ≒ 上向き 9.8。逆の端末なら符号を反転）
+  if (ag && ag.x != null) {
+    const gd = (ag.x - a.x) * u[0] + (ag.y - a.y) * u[1] + (ag.z - a.z) * u[2];
+    if (Math.abs(gd) > 4) dev.sign = dev.sign * 0.9 + Math.sign(gd) * 0.1;
+  }
+  const sgn = dev.sign < 0 ? -1 : 1;
+  const lin = sgn * (a.x * u[0] + a.y * u[1] + a.z * u[2]);   // 上向きの加速度 [m/s²]
+  const iv = e.interval || 16;
+  const dt = clamp(iv > 1 ? iv / 1000 : iv, 0.004, 0.05);      // iOS は ms、古い仕様は s
+  flickUpdate(dev, lin, dt);
+}
+function devAvgUp() {
+  if (!dev.hist.length) return null;
+  let x = 0, y = 0, z = 0;
+  for (const u of dev.hist.slice(-24)) { x += u[0]; y += u[1]; z += u[2]; }
+  const m = Math.hypot(x, y, z) || 1;
+  return [x / m, y / m, z / m];
+}
+const devLive = () => dev.on && performance.now() - dev.lastT < 600;
+// 許可を求めてセンサーを使い始める（ボタンを押したときに呼ぶ）
+function enableDeviceSensors() {
+  sfx.unlock();
+  if (!window.isSecureContext) { flash('iPhone では https のページで開く必要があります'); dev.denied = true; showOverlay(); return; }
+  // 先に受け取る準備をしておく（許可が下りると、そのまま値が届き始める）
+  if (!dev.listening) { addEventListener('deviceorientation', onOrient); addEventListener('devicemotion', onMotionEv); dev.listening = true; }
+  const ok = () => { dev.asked = true; dev.denied = false; showOverlay(); updateStatus(); };
+  const fail = () => { dev.denied = true; flash('傾きセンサーの許可が得られませんでした'); showOverlay(); };
+  // 「許可されない」と返っても実際には値が届く環境があるので、少し待って値が来ているかで決める
+  const check = () => setTimeout(() => (devLive() ? ok() : fail()), 900);
+  const DOE = window.DeviceOrientationEvent, DME = window.DeviceMotionEvent;
+  if (DOE && typeof DOE.requestPermission === 'function') {
+    // ボタンを押した流れの中で両方の許可をまとめて求める（iOS では一度の確認で両方許可される）
+    const reqs = [DOE.requestPermission()];
+    if (DME && typeof DME.requestPermission === 'function') reqs.push(DME.requestPermission().catch(() => 'denied'));
+    Promise.all(reqs).then(r => (r[0] === 'granted' ? (ok(), setTimeout(() => { if (!devLive()) flash('傾きの値が届きません'); }, 1200)) : check())).catch(check);
+  } else check();
+}
+setInterval(() => { dev.rate = dev.cnt; dev.cnt = 0; }, 1000);
+// 画面を消さない（プレイ中）
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && 'wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => { wakeLock = null; }); }
+    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch {}
+}
+
+/* =====================================================================
+   入力 → 目標の傾き（度）
+   tilt.x: 前後（＋で手前が下がる＝玉が手前へ）  tilt.z: 左右（−で右が下がる＝玉が右へ）
+   ===================================================================== */
+const tilt = { x: 0, z: 0 };       // 盤の実際の傾き（物理）
+const target = { x: 0, z: 0 };     // 入力が求める傾き
+const handRaw = { x: 0, z: 0 };    // ゲイン前の手の傾き（ジャイロ）
+const mouse = { nx: 0, ny: 0, seen: false };
+const keysDown = new Set();
+
+function gyroHand() {
+  let u = G.src === 'device' ? dev.up : motion.up();
+  if (calib.C) u = mulMV(calib.C, u);
+  let ux = u[0], uy = u[1];
+  const uz = u[2];
+  if (S.swap) [ux, uy] = [uy, ux];
+  if (S.invX) ux = -ux;
+  if (S.invY) uy = -uy;
+  // 本体の X=右, Y=上辺（奥）, Z=ボタン面。右を下げる → ux<0 → 左右の傾き<0（右が下がる）
+  handRaw.z = Math.atan2(ux, uz) * R2D;
+  handRaw.x = Math.atan2(uy, Math.hypot(ux, uz)) * R2D; // 上辺（奥）を下げる → uy<0 → 奥が下がる
+}
+
+// 手の傾き → 盤の目標角: 中立付近の吸収 → ゲイン → 上限で柔らかく飽和（tanh）
+function shape(x, z) {
+  const MAX = S.maxTilt;
+  let m = Math.hypot(x, z);
+  if (m < 1e-9) return { x: 0, z: 0 };
+  if (S.tighten > 0 && m < S.tighten) { const s = m / S.tighten; x *= s; z *= s; m *= s; }
+  if (S.circle) { const m2 = MAX * Math.tanh(S.gain * m / MAX); return { x: x / m * m2, z: z / m * m2 }; }
+  return { x: MAX * Math.tanh(S.gain * x / MAX), z: MAX * Math.tanh(S.gain * z / MAX) };
+}
+// スティック・キー・マウス: 倒しきり＝手を 45° 傾けたのと同じとして、ジャイロと同じ曲線で写す
+// （最大傾斜が 120° でも、倒しきって約 76°。一瞬で裏返らない）
+function direct(nx, ny) {
+  let m = Math.hypot(nx, ny);
+  if (S.circle && m > 1) { nx /= m; ny /= m; }
+  return shape(clamp(ny, -1, 1) * 45, -clamp(nx, -1, 1) * 45);
+}
+const keyTilt = () => {
+  const L = keysDown.has('ArrowLeft') || keysDown.has('KeyA'), R = keysDown.has('ArrowRight') || keysDown.has('KeyD');
+  const U = keysDown.has('ArrowUp') || keysDown.has('KeyW'), D = keysDown.has('ArrowDown') || keysDown.has('KeyS');
+  return (L || R || U || D) ? { nx: (R ? 1 : 0) - (L ? 1 : 0), ny: (D ? 1 : 0) - (U ? 1 : 0) } : null;
+};
+
+function inputSource() {
+  if (G.forceSrc) return G.forceSrc;
+  if (pad.connected) return S.input === 'stick' || !motion.ready ? 'stick' : 'gyro';
+  if (devLive()) return 'device';
+  if (keyTilt()) return 'keys';
+  return 'mouse';
+}
+
+function updateTarget() {
+  const src = inputSource();
+  G.src = src;
+  let t = { x: 0, z: 0 };
+  if (src === 'gyro' || src === 'device') { gyroHand(); t = shape(handRaw.x, handRaw.z); }
+  else if (src === 'stick') {
+    let { sx, sy } = pad.btn, m = Math.hypot(sx, sy);
+    if (m < 0.1) { sx = 0; sy = 0; } else { const k = (m - 0.1) / 0.9 / m; sx *= k; sy *= k; } // 円形の小さなデッドゾーン
+    t = direct(sx, -sy);
+  } else if (src === 'keys') { const k = keyTilt() || { nx: 0, ny: 0 }; t = direct(k.nx, k.ny); }
+  else if (src === 'mouse') t = direct(mouse.nx, mouse.ny);
+  if (G.forceTarget) t = { ...G.forceTarget };
+  if (G.phase !== 'play') t = { x: 0, z: 0 };   // プレイ中以外は傾きを無視（盤は水平へ戻る）
+  target.x = t.x; target.z = t.z;
+}
+
+function doCalib(quiet = false) {
+  let u = null;
+  if (pad.connected && motion.ready) u = motion.avgUp(80);   // 直近 約0.4 秒の平均
+  else if (devLive()) u = devAvgUp();
+  if (!u) return false;
+  calib.C = rotToZ(u);
+  if (!quiet) flash('今の持ち方を「水平」にしました');
+  return true;
+}
+
+/* =====================================================================
+   物理（盤ローカルの 2D。盤は回さず、重力の向きだけを回す）
+   ===================================================================== */
+const G = { phase: 'ready', stageIdx: 0, stage: null, time: 0, falls: 0, src: 'mouse', forceSrc: null, forceTarget: null, clearT: 0, respawnPt: null, jumpCool: 0, landImpact: 0 };
+// h, vh: 盤面から玉の下端までの高さと、その速さ（ジャンプ中だけ 0 以外）
+const ball = { x: 0, z: 0, vx: 0, vz: 0, y: BALL_R, vy: 0, h: 0, vh: 0, mode: 'hold', t: 0, hx: 0, hz: 0, sink: 0 };
+let impactMax = 0, impactNx = 0;
+
+// 盤の角度の履歴（玉の下の盤面がどう動いたか＝跳ね上げの計算用）。[ax, az]（ラジアン）
+const tiltHist = { a: null, b: null };
+// 盤の上の点 (x, 0, z) の世界座標と、盤の法線（盤の回転 = Rx(ax)·Rz(az)）
+const boardPoint = (x, z, ax, az) => [x * Math.cos(az), x * Math.sin(az) * Math.cos(ax) - z * Math.sin(ax), x * Math.sin(az) * Math.sin(ax) + z * Math.cos(ax)];
+const boardNormal = (ax, az) => [-Math.sin(az), Math.cos(az) * Math.cos(ax), Math.cos(az) * Math.sin(ax)];
+// 玉の中心の真下が壁の上か（壁の上に乗れる）
+const overWall = st => st.rects.some(R => ball.x > R.x0 && ball.x < R.x1 && ball.z > R.z0 && ball.z < R.z1);
+const inRect = R => ball.x > R.x0 && ball.x < R.x1 && ball.z > R.z0 && ball.z < R.z1;
+// シーソー: 板の上の点の高さ（盤面から）。s は支点からの距離（回転の向き）
+const ssHeight = (ss, x, z) => ss.hp + ((ss.axis === 'x' ? x - ss.px : z - ss.pz)) * Math.tan(ss.phi);
+const onSeesaw = st => { for (const ss of st.seesaws) if (ball.x >= ss.x0 && ball.x <= ss.x1 && ball.z >= ss.z0 && ball.z <= ss.z1) return ss; return null; };
+const inTunnel = st => st.cellAt(ball.x, ball.z) === 'T';
+const moverRect = m => ({ x0: m.x0 + m.ox, x1: m.x1 + m.ox, z0: m.z0 + m.oz, z1: m.z1 + m.oz });
+// 玉の真下の地面の高さ: シーソーの板 > トンネルの屋根の上 > 壁・動く壁の上 > 盤面
+function groundAt(st) {
+  const ss = onSeesaw(st);
+  if (ss) return Math.max(0, ssHeight(ss, ball.x, ball.z));
+  if (ball.h >= WALL_H - 0.002 && st.roofs.some(inRect)) return WALL_H + ROOF_T;
+  if (overWall(st) || st.movers.some(m => inRect(moverRect(m)))) return WALL_H;
+  return 0;
+}
+// 動く壁の位置と速さ（0 → travel を cos で往復）
+function updateMovers(st, t) {
+  for (const m of st.movers) {
+    const a = 2 * Math.PI * t / m.period + m.phase, off = m.travel * (0.5 - 0.5 * Math.cos(a)), v = m.travel * 0.5 * Math.sin(a) * 2 * Math.PI / m.period;
+    if (m.axis === 'x') { m.ox = off; m.oz = 0; m.vx = v; m.vz = 0; } else { m.oz = off; m.ox = 0; m.vz = v; m.vx = 0; }
+  }
+}
+// シーソー: 玉が乗っている側が下がる（支点からの距離に比例して回る）。端が床に着いたら止まる
+function stepSeesaws(st, dt, onSS) {
+  for (const ss of st.seesaws) {
+    let acc = -SS_D * ss.w;
+    if (ss === onSS && ball.h <= ssHeight(ss, ball.x, ball.z) + 0.003) acc -= SS_K * (ss.axis === 'x' ? ball.x - ss.px : ball.z - ss.pz);
+    ss.w += acc * dt; ss.phi += ss.w * dt;
+    if (ss.phi > ss.max || ss.phi < -ss.max) {
+      ss.phi = clamp(ss.phi, -ss.max, ss.max);
+      if (Math.abs(ss.w) > 0.6) { sfx.hit(Math.min(1.2, Math.abs(ss.w) * 0.25)); haptics.impact(Math.min(0.7, Math.abs(ss.w) * 0.15), 0); }   // ゴトン
+      ss.w = 0;
+    }
+  }
+}
+// ステージの動くもの（シーソー・動く壁）を最初の状態に
+function resetStageState() {
+  const st = G.stage; if (!st) return;
+  G.mt = 0;
+  for (const ss of st.seesaws) { ss.phi = ss.init; ss.w = 0; }
+  updateMovers(st, 0);
+}
+
+function physStep(dt) {
+  // 盤の角度は目標へ一次遅れで追従（位置制御）
+  const a = S.tau > 0 ? 1 - Math.exp(-dt / (S.tau / 1000)) : 1;
+  tilt.x += (target.x - tilt.x) * a;
+  tilt.z += (target.z - tilt.z) * a;
+  const ax = tilt.x * D2R, az = tilt.z * D2R, hA = tiltHist.a, hB = tiltHist.b;
+  tiltHist.b = hA; tiltHist.a = [ax, az];
+  // 動く壁・シーソーは、玉が落ちている間も動き続ける
+  if (G.phase === 'play' && G.stage) { G.mt += dt; updateMovers(G.stage, G.mt); stepSeesaws(G.stage, dt, ball.mode === 'roll' ? onSeesaw(G.stage) : null); }
+  if (G.phase !== 'play' || ball.mode !== 'roll') return;
+
+  const st = G.stage, g = G_BASE * S.grav;
+  // 盤ローカルの重力 = R(tilt)ᵀ·(0,−g,0) の盤面内成分
+  let accX = -g * Math.cos(ax) * Math.sin(az), accZ = g * Math.sin(ax);
+  // 盤面から離れる向きの加速度 = 重力の法線成分（90°を超えて裏返ると正＝盤から離れる）
+  //   − 玉の下の盤面の法線方向の加速度 × 跳ね上げの強さ（盤を急に動かして止めると玉が置いていかれて浮く）
+  let lift = -g * Math.cos(ax) * Math.cos(az);
+  const flingK = G.src === 'gyro' || G.src === 'device' || G.forceFling ? S.fling : 0;   // 手で振ったときだけ（キー等の瞬間的な入力では起こさない）
+  if (flingK > 0 && hA && hB) {
+    const p0 = boardPoint(ball.x, ball.z, ax, az), p1 = boardPoint(ball.x, ball.z, hA[0], hA[1]), p2 = boardPoint(ball.x, ball.z, hB[0], hB[1]), n = boardNormal(ax, az);
+    const an = ((p0[0] - 2 * p1[0] + p2[0]) * n[0] + (p0[1] - 2 * p1[1] + p2[1]) * n[1] + (p0[2] - 2 * p1[2] + p2[2]) * n[2]) / (dt * dt);
+    lift -= flingK * an;
+  }
+  G.lift = lift;
+  ball.sink = 0;
+  const sinkOf = e => { e = Math.min(BALL_R, e); return BALL_R - Math.sqrt(BALL_R * BALL_R - e * e); };
+  const ground = () => groundAt(st);
+  let air = ball.h > ground() + 1e-5 || ball.vh > 0 || lift > 0;
+  if (!air) { const gr0 = ground(); if (ball.h < gr0) ball.h = gr0; }   // 下の地面（シーソーの板など）が上がってきたら一緒に上がる
+  if (air) {
+    // 宙にいる間: 法線方向は lift で動く。盤面内は同じ重力成分で動き続ける（穴は素通り、壁より高ければ壁も越える）
+    ball.vh += lift * dt;
+    ball.h += ball.vh * dt;
+    // トンネルの中は天井がある（玉の上端が壁の高さまで）
+    if (ball.h < WALL_H && ball.h > WALL_H - 2 * BALL_R && inTunnel(st)) { ball.h = WALL_H - 2 * BALL_R; if (ball.vh > 0) ball.vh = 0; }
+    const gr = ground();
+    if (ball.h <= gr && ball.vh <= 0) {
+      const imp = -ball.vh;
+      ball.h = gr; ball.vh = imp > 0.12 ? imp * 0.3 : 0;   // 小さく1回跳ね返る
+      if (imp > 0.04) G.landImpact = Math.max(G.landImpact, imp);
+    }
+    if (ball.h > OUT_H) { startOut(); return; }
+  } else if (!onSeesaw(st) && ground() === 0) {
+    // 穴: 玉の中心が穴に入ると縁の傾きで中心へ引かれ、深く入ると落ちる
+    for (const h of st.holes) {
+      const dx = h.x - ball.x, dz = h.z - ball.z, d = Math.hypot(dx, dz);
+      if (d >= HOLE_R) continue;
+      if (d < HOLE_R - 0.7 * BALL_R) { startFall(h); return; }
+      const e = HOLE_R - d, k = g * Math.min(BALL_R, e) / BALL_R;
+      accX += dx / d * k; accZ += dz / d * k;
+      ball.sink = Math.max(ball.sink, sinkOf(e));
+    }
+    // 溝（長方形の穴）: 一番近い縁から内側へ引かれる
+    for (const P of st.pits) {
+      const l = ball.x - P.x0, r = P.x1 - ball.x, t = ball.z - P.z0, b = P.z1 - ball.z, e = Math.min(l, r, t, b);
+      if (e <= 0) continue;
+      if (e > 0.7 * BALL_R) { startFall({ x: clamp(ball.x, P.x0 + BALL_R, P.x1 - BALL_R), z: clamp(ball.z, P.z0 + BALL_R, P.z1 - BALL_R) }); return; }
+      const k = g * e / BALL_R;
+      if (e === l) accX += k; else if (e === r) accX -= k; else if (e === t) accZ += k; else accZ -= k;
+      ball.sink = Math.max(ball.sink, sinkOf(e));
+    }
+    {
+      const h = st.goal, dx = h.x - ball.x, dz = h.z - ball.z, d = Math.hypot(dx, dz);
+      if (d < GOAL_R) {
+        if (d < GOAL_R - 0.5 * BALL_R) { startGoal(); return; }
+        const e = GOAL_R - d, k = g * 1.3 * Math.min(BALL_R, e) / BALL_R;
+        accX += dx / d * k; accZ += dz / d * k;
+        ball.sink = Math.max(ball.sink, sinkOf(e));
+      }
+    }
+    for (const c of st.checks) if (!c.hit && Math.hypot(c.x - ball.x, c.z - ball.z) < 0.05) {
+      c.hit = true; G.respawnPt = c; sfx.check(); haptics.check(); flash('チェックポイント');
+      if (c.mesh) c.mesh.material.color.set(0x7bd88f), c.mesh.material.emissive.set(0x2a8a40);
+    }
+  }
+  // シーソーの板の上: 板の傾きぶん坂を転がる
+  { const ss = !air ? onSeesaw(st) : null; if (ss) { const a2 = -g * Math.cos(ax) * Math.cos(az) * Math.sin(ss.phi) * Math.cos(ss.phi); if (ss.axis === 'x') accX += a2; else accZ += a2; } }
+  ball.vx += accX * dt; ball.vz += accZ * dt;
+  const f = Math.exp(-(air ? 0.05 : S.damp) * dt);
+  ball.vx *= f; ball.vz *= f;
+  const sp = Math.hypot(ball.vx, ball.vz);
+  if (sp > VMAX) { ball.vx *= VMAX / sp; ball.vz *= VMAX / sp; }
+  ball.x += ball.vx * dt; ball.z += ball.vz * dt;
+  if (ball.h < WALL_H - 0.002) {   // 玉の下端が壁の上端より上なら壁を越える
+    collide(st.rects);
+    if (st.movers.length) {
+      for (const m of st.movers) collideBox(moverRect(m), m.vx, m.vz);   // 動く壁に押される
+      collide(st.rects);
+      for (const m of st.movers) if (boxPen(moverRect(m)) > 0.004) { startCrush(); return; }   // 壁と壁に挟まれた
+    }
+  }
+  // 高く上がっている側のシーソーの端は壁（低い側からしか乗れない）
+  { const on = onSeesaw(st);
+    for (const ss of st.seesaws) if (ss !== on) {
+      const qx = clamp(ball.x, ss.x0, ss.x1), qz = clamp(ball.z, ss.z0, ss.z1);
+      if (Math.hypot(ball.x - qx, ball.z - qz) < BALL_R && ssHeight(ss, qx, qz) > ball.h + 0.008) collideBox(ss, 0, 0);
+    } }
+  // 盤の外へ出たら場外（外枠を越えた・周りの壁がない面で端から転がり出た）
+  if (Math.abs(ball.x) > st.width / 2 || Math.abs(ball.z) > st.depth / 2) startOut();
+}
+
+function collide(rects) { for (let pass = 0; pass < 2; pass++) for (const R of rects) collideBox(R, 0, 0); }
+// 玉が箱にどれだけめり込んでいるか（中心が箱の中なら大きい値）
+function boxPen(R) {
+  const qx = clamp(ball.x, R.x0, R.x1), qz = clamp(ball.z, R.z0, R.z1), d = Math.hypot(ball.x - qx, ball.z - qz);
+  return d < 1e-9 ? BALL_R + 0.01 : BALL_R - d;
+}
+// 玉と箱の当たり。wvx, wvz は箱の速さ（動く壁）。跳ね返り・摩擦は箱との相対速度で計算する
+function collideBox(R, wvx, wvz) {
+  const r = BALL_R;
+  const qx = clamp(ball.x, R.x0, R.x1), qz = clamp(ball.z, R.z0, R.z1);
+  const dx = ball.x - qx, dz = ball.z - qz, d2 = dx * dx + dz * dz;
+  if (d2 >= r * r) return;
+  let nx, nz, pen;
+  if (d2 > 1e-12) { const d = Math.sqrt(d2); nx = dx / d; nz = dz / d; pen = r - d; }
+  else { // 中心が箱の中: 一番近い面へ押し出す
+    const l = ball.x - R.x0, rr = R.x1 - ball.x, t = ball.z - R.z0, b = R.z1 - ball.z, m = Math.min(l, rr, t, b);
+    if (m === l) { nx = -1; nz = 0; pen = l + r; } else if (m === rr) { nx = 1; nz = 0; pen = rr + r; }
+    else if (m === t) { nx = 0; nz = -1; pen = t + r; } else { nx = 0; nz = 1; pen = b + r; }
+  }
+  ball.x += nx * pen; ball.z += nz * pen;
+  const rvx = ball.vx - wvx, rvz = ball.vz - wvz, vn = rvx * nx + rvz * nz;
+  if (vn < 0) {
+    const imp = -vn, e = imp < 0.06 ? 0 : RESTITUTION;   // 遅い衝突は跳ねさせない（細かいバウンドの連続を防ぐ）
+    ball.vx -= (1 + e) * vn * nx; ball.vz -= (1 + e) * vn * nz;
+    // 壁の摩擦: 押し返した速さ × 係数だけ、壁に沿った（相対の）速さを減らす（クーロン摩擦）
+    const tx = -nz, tz = nx, vt = (ball.vx - wvx) * tx + (ball.vz - wvz) * tz;
+    const dvt = Math.min(Math.abs(vt), S.wallFric * (1 + e) * imp) * Math.sign(vt);
+    ball.vx -= dvt * tx; ball.vz -= dvt * tz;
+    if (imp > impactMax) { impactMax = imp; impactNx = nx; }
+  }
+}
+
+function startFall(h) {
+  ball.mode = 'fall'; ball.t = 0; ball.hx = h.x; ball.hz = h.z; ball.vy = 0; ball.y = BALL_R - ball.sink;
+  G.falls++; sfx.fall(); haptics.fall();
+  logEv({ ev: 'fall', stage: G.stageIdx + 1, t: +G.time.toFixed(2), x: +h.x.toFixed(3), z: +h.z.toFixed(3) });
+}
+function startGoal() {
+  ball.mode = 'goal'; ball.t = 0; ball.hx = G.stage.goal.x; ball.hz = G.stage.goal.z; ball.vy = 0;
+  sfx.goal(); haptics.goal();
+}
+function respawn(drop = true) {
+  if (ballMesh.parent !== board) board.attach(ballMesh);
+  tiltHist.a = tiltHist.b = null;
+  const s = G.respawnPt || G.stage.start;
+  Object.assign(ball, { x: s.x, z: s.z, vx: 0, vz: 0, sink: 0, t: 0, h: 0, vh: 0 });
+  if (drop) { ball.mode = 'drop'; ball.y = 0.2; ball.vy = 0; } else { ball.mode = 'hold'; ball.y = BALL_R; }
+}
+// 場外: 盤（見た目の回転）の上の位置と速さを世界の座標に直し、玉を盤から外して投げ出す
+function startOut() {
+  board.updateMatrixWorld(true);
+  const p = new THREE.Vector3(ball.x, BALL_R + ball.h, ball.z).applyMatrix4(board.matrixWorld);
+  const v = new THREE.Vector3(ball.vx, ball.vh, ball.vz).applyQuaternion(board.quaternion);
+  const gentle = ball.h < 0.005;   // 周りの壁がない面で、端から転がり出ただけ
+  const outward = new THREE.Vector3(ball.x, 0, ball.z);
+  if (outward.lengthSq() > 1e-6) v.add(outward.normalize().multiplyScalar(gentle ? 0.08 : 0.35).applyQuaternion(board.quaternion));   // 勢いよく外へ
+  v.y += gentle ? 0.05 : 0.45;
+  scene.attach(ballMesh);
+  ball.mode = 'out'; ball.t = 0; ball.o = { p, v, bounced: 0 };
+  G.falls++; sfx.out(); haptics.out(); flash('場外！');
+  logEv({ ev: 'out', stage: G.stageIdx + 1, t: +G.time.toFixed(2), tilt: [Math.round(tilt.x), Math.round(tilt.z)], lift: +(G.lift || 0).toFixed(2) });
+}
+// 動く壁と壁に挟まれた: つぶれてからスタート（チェックポイント）へ戻る
+function startCrush() {
+  ball.mode = 'crush'; ball.t = 0; ball.vx = ball.vz = 0;
+  G.falls++; sfx.hit(1.2); haptics.thud(); flash('はさまれた！');
+  logEv({ ev: 'crush', stage: G.stageIdx + 1, t: +G.time.toFixed(2) });
+}
+function resetChecks() {
+  G.respawnPt = null;
+  for (const c of G.stage.checks) { c.hit = false; if (c.mesh) c.mesh.material.color.set(0x5fb4e8), c.mesh.material.emissive.set(0x1d5f8a); }
+}
+
+// ジャンプ（振り上げ・ボタン共通）。宙にいる間と着地直後は跳べない
+function jump(src, v = 0) {
+  if (G.phase !== 'play' || ball.mode !== 'roll' || ball.vh > 0 || G.jumpCool > 0) return false;
+  if (ball.h > groundAt(G.stage) + 0.001) return false;   // 宙にいる間は跳べない（壁の上・シーソーの上からは跳べる）
+  if (inTunnel(G.stage) && ball.h < WALL_H) return false;   // トンネルの中は天井がある
+  const strength = src === 'flick' ? clamp((v - S.jumpTh) / (S.jumpTh * 1.2), 0, 1) : 1;
+  const H = Math.min(JUMP_MAX, JUMP_H * S.jumpH * (0.7 + 0.3 * strength));   // 強く振るほど高く
+  const gn = Math.max(0.3, Math.cos(tilt.x * D2R) * Math.cos(tilt.z * D2R)) * G_BASE * S.grav;
+  ball.vh = Math.sqrt(2 * gn * H); ball.h += 1e-6; ball.sink = 0;
+  G.jumpCool = 0.2;
+  sfx.jump(); haptics.jump();
+  logEv({ ev: 'jump', src, v: +v.toFixed(2), th: S.jumpTh, H: +H.toFixed(3) });
+  return true;
+}
+
+// 落下・ゴール・再出現の演出（フレームごと）
+function animBall(dt) {
+  if (ball.mode === 'fall' || ball.mode === 'goal') {
+    ball.t += dt;
+    const k = 1 - Math.exp(-dt * 20);
+    ball.x += (ball.hx - ball.x) * k; ball.z += (ball.hz - ball.z) * k;
+    ball.vy -= 3.0 * dt; ball.y = Math.max(-0.2, ball.y + ball.vy * dt);
+    if (ball.mode === 'fall' && ball.t > 0.75) respawn(true);
+    if (ball.mode === 'goal' && ball.t > 0.7) stageClear();
+  } else if (ball.mode === 'drop') {
+    ball.vy -= 4.0 * dt; ball.y += ball.vy * dt;
+    if (ball.y <= BALL_R) {
+      ball.y = BALL_R;
+      if (ball.vy < -0.25) { sfx.hit(-ball.vy * 0.8); haptics.land(-ball.vy * 0.5); ball.vy = -ball.vy * 0.3; }
+      else { ball.vy = 0; ball.mode = 'roll'; }
+    }
+  } else if (ball.mode === 'out') {
+    const o = ball.o, fy = -0.55 + BALL_R;
+    ball.t += dt;
+    o.v.y -= 3.2 * dt; o.p.addScaledVector(o.v, dt);
+    if (o.p.y < fy) {
+      o.p.y = fy;
+      if (o.v.y < -0.3) {
+        const imp = -o.v.y; o.v.y = imp * 0.45; o.v.x *= 0.8; o.v.z *= 0.8;
+        sfx.hit(imp * 1.5);
+        if (!o.bounced) { G.shake = 0.3; haptics.thud(); }
+        o.bounced++;
+      } else { o.v.y = 0; o.v.x *= 0.97; o.v.z *= 0.97; }
+    }
+    if (ball.t > 1.9) respawn(true);
+  } else if (ball.mode === 'crush') { ball.t += dt; if (ball.t > 0.55) respawn(true); }
+  else if (ball.mode === 'roll') ball.y = BALL_R + ball.h - ball.sink;
+  else if (ball.mode === 'hold') ball.y = BALL_R;
+}
+
+/* =====================================================================
+   描画（three.js）
+   ===================================================================== */
+const renderer = new THREE.WebGLRenderer({ canvas: $('#gl'), antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.setClearColor(0x161a24);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x161a24);
+scene.fog = new THREE.Fog(0x161a24, 3, 8);
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.55;
+const camera = new THREE.PerspectiveCamera(36, 1, 0.05, 30);
+
+scene.add(new THREE.HemisphereLight(0xfff4e0, 0x202530, 0.6));
+const sun = new THREE.DirectionalLight(0xfff1dc, 2.4);
+sun.position.set(-0.8, 1.9, 0.7);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -1.2, right: 1.2, top: 1.2, bottom: -1.2, near: 0.3, far: 6 });
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.006;
+scene.add(sun);
+
+// 床と台座（水平のまま。傾くのは盤だけ）
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshStandardMaterial({ color: 0x2a3142, roughness: 0.95 }));
+floor.rotation.x = -Math.PI / 2; floor.position.y = -0.55; floor.receiveShadow = true;
+scene.add(floor);
+const metal = new THREE.MeshStandardMaterial({ color: 0x707784, metalness: 0.8, roughness: 0.35 });
+const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.05, 0.48, 24), metal);
+stand.position.y = -0.31; stand.castShadow = true; scene.add(stand);
+const joint = new THREE.Mesh(new THREE.SphereGeometry(0.042, 24, 16), metal);
+joint.position.y = -0.098; scene.add(joint);   // 盤の下面（−0.05）に食い込まない高さ
+const standBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.025, 40), metal);
+standBase.position.y = -0.538; standBase.receiveShadow = true; scene.add(standBase);
+
+const board = new THREE.Group();   // 盤の中心（表面）が回転の中心
+scene.add(board);
+const BOARD_T = 0.05;   // 盤の厚み
+const invisMat = new THREE.MeshBasicMaterial({ visible: false });
+
+const texOf = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t; };
+const linTex = c => { const t = new THREE.CanvasTexture(c); t.anisotropy = renderer.capabilities.getMaxAnisotropy(); return t; };   // 法線・粗さ用（色空間なし）
+
+/* =====================================================================
+   木材（写真素材は使わず、すべてコードで作る）
+   盤 = 幅15cmの板を6枚はぎ合わせた一枚板。木目は左右方向。
+   各板には丸太の「芯」があり、板の面が年輪（芯を中心とした同心円）を少し斜めに切るので、
+   山形の板目になる。上面・側面（木口）は同じ年輪の式から作るので、角で木目がつながる。
+   色のほかに「粗さ」（晩材はわずかにざらつく）と「凹凸（法線）」も同じ式から作る。
+   ===================================================================== */
+const whash = n => { let h = Math.imul(n | 0, 0x9e3779b1) ^ 0x85ebca6b; h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d); h = Math.imul(h ^ (h >>> 12), 0x297a2d39); return ((h ^ (h >>> 15)) >>> 0) / 4294967296; };
+const smoothstep = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const WL = 256, wlat = new Float32Array(WL * WL);
+for (let i = 0; i < wlat.length; i++) wlat[i] = whash(i * 7 + 3);
+function vn2(x, y) {   // 値ノイズ（256 周期）
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const x0 = xi & 255, y0 = yi & 255, x1 = (x0 + 1) & 255, y1 = (y0 + 1) & 255;
+  const a = wlat[y0 * WL + x0], b = wlat[y0 * WL + x1], c = wlat[y1 * WL + x0], d = wlat[y1 * WL + x1];
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+function vnT(x, y, px, py) {   // 値ノイズ（px × py 周期で繰り返す。タイル用）
+  const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+  const u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+  const x0 = ((xi % px) + px) % px, y0 = ((yi % py) + py) % py, x1 = (x0 + 1) % px, y1 = (y0 + 1) % py;
+  const a = wlat[y0 * WL + x0], b = wlat[y0 * WL + x1], c = wlat[y1 * WL + x0], d = wlat[y1 * WL + x1];
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+const PLANK_W = 0.15;        // はぎ合わせた板1枚の幅
+const WOOD_PPM = 1400;       // 盤面テクスチャの解像度（画素/m）→ 1680 × 1260
+const EARLY = [222, 174, 120], LATE = [152, 92, 46];    // 早材（明るい）・晩材（濃い）
+const PLANKS = Array.from({ length: 12 }, (_, p) => {
+  const r = k => whash(p * 101 + k * 17 + 9);
+  return {
+    tint: 0.9 + 0.17 * r(1),          // 板ごとの明るさ
+    hue: (r(2) - 0.5) * 0.08,         // 板ごとの赤み
+    freq: 55 + 75 * r(3),             // 年輪の本数 / m
+    cy: (r(4) - 0.5) * 0.22,          // 芯の横位置（板の中心から）
+    d0: 0.012 + 0.09 * r(5),          // 芯の深さ（浅いほど山形が強い）
+    k: (r(6) - 0.5) * 0.12,           // 芯が板に対して斜め → 山形が左右に流れる
+    ph: r(7) * 10,
+  };
+});
+const _w = new Float32Array(6);
+// 盤の材の色。X: 左端から、Y: 奥端から、s: 上面からの深さ（m）。返り値 [r, g, b, 晩材の度合い, 繊維, 継ぎ目までの距離]
+function woodAt(X, Y, s, boardW) {
+  const p = Math.max(0, Math.floor(Y / PLANK_W)), P = PLANKS[p % PLANKS.length];
+  const yy = Y - (p + 0.5) * PLANK_W - P.cy, dd = P.d0 + P.k * (X - boardW / 2) - s;
+  const warp = (vn2(X * 5 + P.ph * 20, Y * 5) - 0.5) * 0.014 + (vn2(X * 22, Y * 22 + P.ph * 20) - 0.5) * 0.004;
+  let t = (Math.sqrt(yy * yy + dd * dd) + warp) * P.freq + P.ph; t -= Math.floor(t);
+  const lw = Math.pow(smoothstep(0.4, 0.97, t), 1.7) * (1 - 0.85 * smoothstep(0.965, 1, t));
+  const fib = vn2(X * 28 + p * 40, Y * 1500) * 0.6 + vn2(X * 80 + 7, Y * 3600 + p * 40) * 0.4;
+  const m = (0.9 + 0.14 * fib) * P.tint, a = 0.8 * lw;
+  _w[0] = (EARLY[0] + (LATE[0] - EARLY[0]) * a) * m * (1 + P.hue);
+  _w[1] = (EARLY[1] + (LATE[1] - EARLY[1]) * a) * m;
+  _w[2] = (EARLY[2] + (LATE[2] - EARLY[2]) * a) * m * (1 - P.hue);
+  _w[3] = lw; _w[4] = fib; _w[5] = Math.min(Y - p * PLANK_W, (p + 1) * PLANK_W - Y);
+  return _w;
+}
+const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+// 高さの配列から法線マップを作る（v は上向き＝行が減る向き）
+function normalCanvas(hgt, W, H, S) {
+  const c = newCanvas(W, H), g = c.getContext('2d'), img = g.createImageData(W, H), d = img.data;
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const hx = hgt[j * W + Math.min(W - 1, i + 1)] - hgt[j * W + Math.max(0, i - 1)];
+    const hy = hgt[Math.max(0, j - 1) * W + i] - hgt[Math.min(H - 1, j + 1) * W + i];
+    const nx = -hx * S, ny = -hy * S, n = 1 / Math.hypot(nx, ny, 1), o = (j * W + i) * 4;
+    d[o] = (nx * n * 0.5 + 0.5) * 255; d[o + 1] = (ny * n * 0.5 + 0.5) * 255; d[o + 2] = (n * 0.5 + 0.5) * 255; d[o + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
+}
+
+// 盤の材（上面の色・粗さ・法線、側面4つ）。盤の大きさごとに一度だけ作る
+let woodCache = null;
+function boardWood(width, depth) {
+  const key = width + 'x' + depth;
+  if (woodCache && woodCache.key === key) return woodCache;
+  const t0 = performance.now();
+  const W = Math.round(width * WOOD_PPM), H = Math.round(depth * WOOD_PPM);
+  const cc = newCanvas(W, H), rc = newCanvas(W, H);
+  const ci = cc.getContext('2d').createImageData(W, H), ri = rc.getContext('2d').createImageData(W, H);
+  const hgt = new Float32Array(W * H);
+  for (let j = 0; j < H; j++) {
+    const Y = (j + 0.5) / WOOD_PPM;
+    for (let i = 0; i < W; i++) {
+      const X = (i + 0.5) / WOOD_PPM, w = woodAt(X, Y, 0, width), k = j * W + i, o = k * 4;
+      let r = w[0], g = w[1], b = w[2], h = 0.45 + 0.3 * w[3] + 0.12 * w[4];
+      if (whash(Math.floor(X * 2200) * 7919 + Math.floor(Y * 7000) * 104729) > 0.996) { r *= 0.88; g *= 0.86; b *= 0.85; h -= 0.15; }   // 導管
+      if (w[5] < 0.0007) { const e = 0.68 + 0.32 * w[5] / 0.0007; r *= e; g *= e; b *= e; h -= 0.35; }                            // 板の継ぎ目
+      ci.data[o] = r; ci.data[o + 1] = g; ci.data[o + 2] = b; ci.data[o + 3] = 255;
+      const ro = (0.42 + 0.16 * w[3] + 0.06 * w[4]) * 255;
+      ri.data[o] = ro; ri.data[o + 1] = ro; ri.data[o + 2] = ro; ri.data[o + 3] = 255;
+      hgt[k] = h;
+    }
+  }
+  cc.getContext('2d').putImageData(ci, 0, 0); rc.getContext('2d').putImageData(ri, 0, 0);
+  // 側面（BoxGeometry の面の向きに合わせて X, Y を決める）。木口（左右の面）は塗装が染みて濃くなる
+  const face = (len, fn, dark) => {
+    const fw = Math.round(len * WOOD_PPM), fh = Math.round(BOARD_T * WOOD_PPM), c = newCanvas(fw, fh), g = c.getContext('2d'), img = g.createImageData(fw, fh);
+    for (let j = 0; j < fh; j++) for (let i = 0; i < fw; i++) {
+      const [X, Y] = fn((i + 0.5) / fw), w = woodAt(X, Y, (j + 0.5) / WOOD_PPM, width), o = (j * fw + i) * 4;
+      img.data[o] = w[0] * dark; img.data[o + 1] = w[1] * dark; img.data[o + 2] = w[2] * dark; img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    return texOf(c);
+  };
+  const e = 1e-4;
+  const faces = {
+    px: face(depth, u => [width - e, depth * (1 - u)], 0.78),   // 右の木口（年輪の断面）
+    nx: face(depth, u => [e, depth * u], 0.78),                 // 左の木口
+  };
+  const ww = wallWood(), edgeTex = ww.color.clone(); edgeTex.repeat.set(width / WALL_TEX_M, BOARD_T / WALL_TEX_M); edgeTex.needsUpdate = true;
+  const edgeMat = new THREE.MeshStandardMaterial({ map: edgeTex, normalMap: ww.normal, roughness: 0.6, color: 0xd09a68 });   // 手前・奥の側面（柾目）
+  const sideMats = [new THREE.MeshStandardMaterial({ map: faces.px, roughness: 0.65 }), new THREE.MeshStandardMaterial({ map: faces.nx, roughness: 0.65 }), invisMat, invisMat, edgeMat, edgeMat];
+  woodCache = { key, color: cc, rough: linTex(rc), normal: linTex(normalCanvas(hgt, W, H, 3)), sideMats, ms: Math.round(performance.now() - t0) };
+  console.info(`[wood] 盤の木材を生成 ${W}×${H} ${woodCache.ms}ms`);
+  return woodCache;
+}
+
+// 壁の材（まっすぐな柾目。繰り返し貼れるタイル、0.3m 四方）
+const WALL_TEX_M = 0.3;
+let wallWoodCache = null;
+function wallWood() {
+  if (wallWoodCache) return wallWoodCache;
+  const N = 1024, c = newCanvas(N, N), g = c.getContext('2d'), img = g.createImageData(N, N), hgt = new Float32Array(N * N);
+  const E = [240, 214, 170], L = [200, 152, 100];
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const U = i / N, V = j / N;
+    const warp = (vnT(U * 4, V * 4, 4, 4) - 0.5) * 0.6 + (vnT(U * 16, V * 16, 16, 16) - 0.5) * 0.15;
+    let t = V * 28 + warp; t -= Math.floor(t);
+    const lw = Math.pow(smoothstep(0.45, 0.97, t), 1.6) * (1 - 0.85 * smoothstep(0.965, 1, t));
+    const fib = vnT(U * 8, V * 256, 8, 256) * 0.6 + vnT(U * 32, V * 256 + 97, 32, 256) * 0.4;
+    const m = 0.92 + 0.12 * fib, a = 0.75 * lw, o = (j * N + i) * 4;
+    img.data[o] = (E[0] + (L[0] - E[0]) * a) * m; img.data[o + 1] = (E[1] + (L[1] - E[1]) * a) * m; img.data[o + 2] = (E[2] + (L[2] - E[2]) * a) * m; img.data[o + 3] = 255;
+    hgt[j * N + i] = 0.45 + 0.3 * lw + 0.12 * fib;
+  }
+  g.putImageData(img, 0, 0);
+  const color = texOf(c), normal = linTex(normalCanvas(hgt, N, N, 3));
+  for (const t of [color, normal]) { t.wrapS = t.wrapT = THREE.RepeatWrapping; }
+  wallWoodCache = { color, normal };
+  return wallWoodCache;
+}
+
+// 盤面のテクスチャ: 木材の色にスタート・ゴール・チェックポイントの印を描き足す（キャンバス上 = 奥）
+function boardTexture(st) {
+  const wood = boardWood(st.width, st.depth), PPU = WOOD_PPM, k = PPU / 1000;
+  const c = newCanvas(wood.color.width, wood.color.height), g = c.getContext('2d');
+  g.drawImage(wood.color, 0, 0);
+  const cw = c.width, ch = c.height, P = (x, z) => [(x / st.width + 0.5) * cw, (z / st.depth + 0.5) * ch];
+  // 穴そのものは板をくり抜いて作る（buildBoard）。ここでは縁の擦れて濃くなった色だけ描く
+  const hole = (x, z, R, rim) => { const [px, py] = P(x, z), r = R * PPU; g.strokeStyle = rim; g.lineWidth = 3 * k; g.beginPath(); g.arc(px, py, r + 1.5 * k, 0, Math.PI * 2); g.stroke(); };
+  for (const h of st.holes) hole(h.x, h.z, HOLE_R, 'rgba(70,38,12,0.4)');
+  for (const p of st.pits) { const [x0, y0] = P(p.x0, p.z0), [x1, y1] = P(p.x1, p.z1); g.strokeStyle = 'rgba(70,38,12,0.4)'; g.lineWidth = 3 * k; g.strokeRect(x0 - 1.5 * k, y0 - 1.5 * k, x1 - x0 + 3 * k, y1 - y0 + 3 * k); }
+  for (const cp of st.checks) {
+    const [px, py] = P(cp.x, cp.z);
+    g.fillStyle = 'rgba(70,150,210,0.22)'; g.beginPath(); g.arc(px, py, 26 * k, 0, Math.PI * 2); g.fill();
+    g.font = `bold ${Math.round(13 * k)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(30,80,130,0.7)';
+    g.fillText('CHECK', px, py + 46 * k);
+  }
+  hole(st.goal.x, st.goal.z, GOAL_R, 'rgba(30,120,60,0.55)');
+  const [sx, sy] = P(st.start.x, st.start.z);
+  g.setLineDash([7 * k, 6 * k]); g.strokeStyle = 'rgba(60,30,10,0.5)'; g.lineWidth = 3 * k;
+  g.beginPath(); g.arc(sx, sy, 30 * k, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+  g.font = `bold ${Math.round(15 * k)}px system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = 'rgba(60,30,10,0.55)';
+  g.fillText('START', sx, sy + 50 * k);
+  const [gx, gy] = P(st.goal.x, st.goal.z);
+  g.font = `bold ${Math.round(15 * 1.3 * k)}px system-ui, sans-serif`;   // START より 3 割大きく
+  g.fillStyle = 'rgba(20,105,50,0.85)'; g.fillText('GOAL', gx, gy + 61 * k);
+  return texOf(c);
+}
+
+let boardParts = [];
+let goalRing = null;
+
+/* ---- マーブル模様の玉（転がっているのが見えるように）----
+   球の表面の点ごとに3次元ノイズで渦を作り、クリーム地に青と赤の筋を流す。
+   SphereGeometry の UV（経度・緯度）と同じ向きで点を作るので継ぎ目が出ない */
+function marbleTexture(pal, seed = 0) {
+  const W = 512, H = 256, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d'), img = g.createImageData(W, H), d = img.data;
+  const hash = (x, y, z) => { let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+  const sm = t => t * t * (3 - 2 * t), lerp = (a, b, t) => a + (b - a) * t;
+  const noise = (x, y, z) => {
+    const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), u = sm(x - xi), v = sm(y - yi), w = sm(z - zi);
+    const n = (a, b, c2) => hash(xi + a, yi + b, zi + c2);
+    return lerp(lerp(lerp(n(0, 0, 0), n(1, 0, 0), u), lerp(n(0, 1, 0), n(1, 1, 0), u), v),
+                lerp(lerp(n(0, 0, 1), n(1, 0, 1), u), lerp(n(0, 1, 1), n(1, 1, 1), u), v), w);
+  };
+  const fbm = (x, y, z) => { let s = 0, a = 0.5; for (let o = 0; o < 4; o++) { s += a * noise(x, y, z); x *= 2; y *= 2; z *= 2; a *= 0.5; } return s; };
+  const cream = pal.base, blue = pal.a, red = pal.b;   // 地の色・太い筋・細い筋
+  for (let j = 0; j < H; j++) {
+    const th = (j + 0.5) / H * Math.PI;
+    for (let i = 0; i < W; i++) {
+      const ph = (i + 0.5) / W * Math.PI * 2;
+      const x = -Math.cos(ph) * Math.sin(th) * 2.2 + seed * 7.3, y = Math.cos(th) * 2.2 + seed * 3.1, z = Math.sin(ph) * Math.sin(th) * 2.2;
+      const t1 = 0.5 + 0.5 * Math.sin(x * 2.6 + y * 1.3 + fbm(x * 0.9 + 3, y * 0.9, z * 0.9) * 7);
+      const t2 = 0.5 + 0.5 * Math.sin(z * 3.1 - y * 1.1 + fbm(x * 1.1, y * 1.1 + 7, z * 1.1) * 6);
+      const a1 = clamp((t1 - 0.62) / 0.12, 0, 1), a2 = clamp((t2 - 0.86) / 0.08, 0, 1) * (1 - a1);
+      const k = (j * W + i) * 4;
+      for (let ch = 0; ch < 3; ch++) d[k + ch] = cream[ch] * (1 - a1 - a2) + blue[ch] * a1 + red[ch] * a2;
+      d[k + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return texOf(c);
+}
+const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 40, 28),
+  new THREE.MeshPhysicalMaterial({ roughness: 0.2, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.06 }));
+// 面ごとの玉の色（地・太い筋・細い筋）。模様も面ごとに少しずらす
+const BALL_COLORS = [
+  { name: '青と赤', base: [244, 238, 224], a: [28, 78, 168], b: [205, 70, 45] },
+  { name: '緑と金', base: [236, 244, 232], a: [22, 128, 82], b: [232, 172, 30] },
+  { name: '紫と水色', base: [248, 230, 236], a: [104, 44, 156], b: [32, 160, 186] },
+  { name: '黒と橙', base: [36, 34, 44], a: [240, 118, 28], b: [236, 236, 228] },
+];
+const marbleCache = [];
+function setBallColor(i) {
+  const k = i % BALL_COLORS.length;
+  if (!marbleCache[k]) marbleCache[k] = marbleTexture(BALL_COLORS[k], k);
+  ballMesh.material.map = marbleCache[k]; ballMesh.material.needsUpdate = true;
+}
+ballMesh.castShadow = true;
+board.add(ballMesh);
+// 玉の真下の接地影（影を濃く見せる）。ぼかした黒い円を盤の上に置き、光の向きに合わせて少しずらす
+const blob = (() => {
+  const c = newCanvas(128, 128), g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.45, 'rgba(0,0,0,0.75)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, opacity: 0.55, polygonOffset: true, polygonOffsetFactor: -2 }));
+  m.rotation.x = -Math.PI / 2; m.renderOrder = 2; board.add(m);
+  return m;
+})();
+const BLOB_OPACITY = 0.7;
+const _L = new THREE.Vector3(), _qi = new THREE.Quaternion();
+function updateBlob() {
+  const onBoard = ball.mode === 'roll' || ball.mode === 'hold' || ball.mode === 'drop';
+  if (!onBoard || !G.stage) { blob.visible = false; return; }
+  if (!ballMesh.visible) { blob.visible = false; return; }
+  const gr = ball.mode === 'roll' ? groundAt(G.stage) : 0;   // 壁の上・シーソーの板の上ならその高さに
+  const hgt = Math.max(0, ball.y - BALL_R - gr);                       // 地面から玉の下端までの高さ
+  // 光の向きを盤の座標に直し、玉の中心から光と逆向きにたどった先へ寄せる（本物の影と重なる位置）
+  _L.copy(sun.position).sub(sun.target.position).normalize().applyQuaternion(_qi.copy(board.quaternion).invert());
+  const k = _L.y > 0.2 ? (ball.y - gr) / _L.y * 0.9 : 0;
+  blob.position.set(ball.x - _L.x * k, gr + 0.0012, ball.z - _L.z * k);
+  const sc = BALL_R * 2.9 * (1 + hgt * 10);                              // 高く上がるほど大きく薄く
+  blob.scale.set(sc, sc, 1);
+  blob.material.opacity = BLOB_OPACITY * Math.max(0, 1 - hgt / 0.1) * (1 - 0.6 * Math.min(1, ball.sink / (0.3 * BALL_R)));
+  blob.visible = blob.material.opacity > 0.01;
+}
+
+// 転がる回転: 滑らずに転がる球の角速度 ω = (上 × 速度) / 半径（盤の座標で）。宙にいる間・落下中は回転を保つ
+const _spinQ = new THREE.Quaternion(), _spinAx = new THREE.Vector3();
+function spinBall(dt) {
+  if (ball.mode === 'roll' && ball.h <= 0 && ball.vh <= 0) { ball.wx = ball.vz / BALL_R; ball.wz = -ball.vx / BALL_R; }
+  else if (ball.mode === 'hold') { ball.wx = 0; ball.wz = 0; }
+  const w = Math.hypot(ball.wx || 0, ball.wz || 0);
+  if (w < 1e-6) return;
+  _spinAx.set(ball.wx / w, 0, ball.wz / w);
+  _spinQ.setFromAxisAngle(_spinAx, w * dt);
+  ballMesh.quaternion.premultiply(_spinQ);
+}
+
+// 穴の内側の壁（板の厚みが見える木口）。円柱や箱の「内側」を描くので BackSide
+const holeWallMat = new THREE.MeshStandardMaterial({ color: 0xa47c58, roughness: 0.8, side: THREE.BackSide });
+
+// 壁の板: 箱の各面の UV を実寸（WALL_TEX_M あたり 1）に直し、縦長の板は上面の木目を奥行き方向へ回す
+const wallMatIn = new THREE.MeshStandardMaterial({ roughness: 0.5 });
+const wallMatFrame = new THREE.MeshStandardMaterial({ roughness: 0.55, color: 0xcf9f72 });   // 外枠は少し濃い材
+const seesawMat = new THREE.MeshStandardMaterial({ roughness: 0.5, color: 0xf0d2a0 });       // シーソーの板（明るい材）
+const moverMat = new THREE.MeshStandardMaterial({ roughness: 0.45, color: 0xd9765a });       // 動く壁（赤く塗った材）
+const roofMat = new THREE.MeshStandardMaterial({ roughness: 0.6, color: 0xa87650 });         // トンネルの屋根（濃い材）
+function plankMesh(boxes, mat, hh = WALL_H, y0 = 0) {
+  if (!boxes.length) return null;
+  const geos = boxes.map((b, n) => {
+    const w = b.x1 - b.x0, d = b.z1 - b.z0, g = new THREE.BoxGeometry(w, hh, d), uv = g.attributes.uv;
+    const span = [[d, hh], [d, hh], [w, d], [w, d], [w, hh], [w, hh]];   // 面ごとの（u 方向, v 方向）の長さ
+    const ou = whash(n * 13 + 1) * 4, ov = whash(n * 13 + 2) * 4;                       // 板ごとに木目の位置をずらす
+    for (let f = 0; f < 6; f++) for (let q = 0; q < 4; q++) {
+      const i = f * 4 + q; let u = uv.getX(i), v = uv.getY(i), su = span[f][0], sv = span[f][1];
+      if (b.vert && (f === 2 || f === 3)) { [u, v] = [v, u]; [su, sv] = [sv, su]; }
+      uv.setXY(i, u * su / WALL_TEX_M + ou, v * sv / WALL_TEX_M + ov);
+    }
+    g.translate((b.x0 + b.x1) / 2, y0 + hh / 2, (b.z0 + b.z1) / 2);
+    return g;
+  });
+  const m = new THREE.Mesh(mergeGeometries(geos), mat);
+  for (const g of geos) g.dispose();
+  m.castShadow = true; m.receiveShadow = true;
+  return m;
+}
+
+// 盤の外周の側面: 端のマスが谷（=）でないところだけ四角を貼る（谷が盤の端まで続く面・周りの壁がない面でも正しく抜ける）
+function sideMeshes(st, wood) {
+  const W = st.W, H = st.H, hw = st.width / 2, hd = st.depth / 2, T = BOARD_T;
+  const X0 = c => (c - W / 2) * CELL, Z0 = r => (r - H / 2) * CELL, solid = (r, c) => st.rows[r][c] !== '=';
+  const sides = { px: [], nx: [], pz: [], nz: [] };
+  // q: 外から見て 左上・右上・右下・左下 の4点、u0/u1: 左端と右端のテクスチャ位置
+  for (let c = 0; c < W; c++) {
+    const xa = X0(c), xb = X0(c + 1);
+    if (solid(H - 1, c)) sides.pz.push({ q: [[xa, 0, hd], [xb, 0, hd], [xb, -T, hd], [xa, -T, hd]], n: [0, 0, 1], u0: (xa + hw) / st.width, u1: (xb + hw) / st.width });
+    if (solid(0, c)) sides.nz.push({ q: [[xb, 0, -hd], [xa, 0, -hd], [xa, -T, -hd], [xb, -T, -hd]], n: [0, 0, -1], u0: 1 - (xb + hw) / st.width, u1: 1 - (xa + hw) / st.width });
+  }
+  for (let r = 0; r < H; r++) {
+    const za = Z0(r), zb = Z0(r + 1);
+    if (solid(r, W - 1)) sides.px.push({ q: [[hw, 0, zb], [hw, 0, za], [hw, -T, za], [hw, -T, zb]], n: [1, 0, 0], u0: 1 - (zb + hd) / st.depth, u1: 1 - (za + hd) / st.depth });
+    if (solid(r, 0)) sides.nx.push({ q: [[-hw, 0, za], [-hw, 0, zb], [-hw, -T, zb], [-hw, -T, za]], n: [-1, 0, 0], u0: (za + hd) / st.depth, u1: (zb + hd) / st.depth });
+  }
+  const matOf = { px: wood.sideMats[0], nx: wood.sideMats[1], pz: wood.sideMats[4], nz: wood.sideMats[5] };
+  const out = [];
+  for (const k in sides) {
+    const list = sides[k]; if (!list.length) continue;
+    const pos = [], nor = [], uv = [], idx = [];
+    for (const f of list) {
+      const b = pos.length / 3;
+      for (const pt of f.q) pos.push(...pt);
+      for (let i = 0; i < 4; i++) nor.push(...f.n);
+      uv.push(f.u0, 1, f.u1, 1, f.u1, 0, f.u0, 0);
+      idx.push(b, b + 3, b + 2, b, b + 2, b + 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    const m = new THREE.Mesh(g, matOf[k]); m.castShadow = true; m.receiveShadow = true;
+    out.push(m);
+  }
+  return out;
+}
+
+function buildBoard(st) {
+  for (const m of boardParts) {
+    board.remove(m); m.traverse(o => { if (o.geometry) o.geometry.dispose(); });
+    if (m.userData.ownMat) { const ms = [].concat(m.material); for (const x of ms) { if (x.map) x.map.dispose(); x.dispose(); } }
+  }
+  const m4Tmp = new THREE.Matrix4();
+  boardParts = [];
+  // 盤面: 穴・ゴール・溝を本当にくり抜いた板（ShapeGeometry の穴）。形の y = 盤の −z
+  const hw = st.width / 2, hd = st.depth / 2, shape = new THREE.Shape();
+  shape.moveTo(-hw, -hd); shape.lineTo(hw, -hd); shape.lineTo(hw, hd); shape.lineTo(-hw, hd); shape.lineTo(-hw, -hd);
+  const circ = (x, z, R) => { const p = new THREE.Path(); p.absarc(x, -z, R, 0, Math.PI * 2, true); shape.holes.push(p); };
+  for (const h of st.holes) circ(h.x, h.z, HOLE_R);
+  circ(st.goal.x, st.goal.z, GOAL_R);
+  const eps = 0.0006;
+  for (const p of st.pits) {
+    const x0 = Math.max(p.x0, -hw + eps), x1 = Math.min(p.x1, hw - eps), z0 = Math.max(p.z0, -hd + eps), z1 = Math.min(p.z1, hd - eps);
+    const q = new THREE.Path(); q.moveTo(x0, -z0); q.lineTo(x0, -z1); q.lineTo(x1, -z1); q.lineTo(x1, -z0); q.lineTo(x0, -z0); shape.holes.push(q);
+  }
+  const topGeo = new THREE.ShapeGeometry(shape, 28);
+  const pos = topGeo.attributes.position, uv = topGeo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / st.width + 0.5, pos.getY(i) / st.depth + 0.5);   // テクスチャ（上＝奥）に合わせる
+  const wood = boardWood(st.width, st.depth), ww = wallWood();
+  // 上面: 色＋粗さ＋凹凸、うすいニス（クリアコート）
+  const top = new THREE.Mesh(topGeo, new THREE.MeshPhysicalMaterial({ map: boardTexture(st), roughnessMap: wood.rough, roughness: 1, normalMap: wood.normal, normalScale: new THREE.Vector2(0.6, 0.6), clearcoat: 0.35, clearcoatRoughness: 0.32 }));
+  top.rotation.x = -Math.PI / 2; top.receiveShadow = true; top.castShadow = true; top.userData.ownMat = true;
+  // 裏面（大きく傾けて下から見えたとき用）。上面と同じ穴の形で、板の下面に裏向きに貼る
+  if (!wood.bottomMat) wood.bottomMat = new THREE.MeshStandardMaterial({ map: texOf(wood.color), color: 0x9c7c5c, roughness: 0.9, side: THREE.BackSide });
+  const bottom = new THREE.Mesh(topGeo.clone(), wood.bottomMat);
+  bottom.rotation.x = -Math.PI / 2; bottom.position.y = -BOARD_T; bottom.receiveShadow = true;
+  // 板の外周の側面（端が谷のところは貼らない）
+  const sides = sideMeshes(st, wood);
+  // 穴の内側の壁（板の厚み）
+  const holeWalls = new THREE.InstancedMesh(new THREE.CylinderGeometry(HOLE_R, HOLE_R, BOARD_T, 28, 1, true), holeWallMat, Math.max(1, st.holes.length));
+  holeWalls.count = st.holes.length;
+  st.holes.forEach((h, i) => { m4Tmp.makeTranslation(h.x, -BOARD_T / 2, h.z); holeWalls.setMatrixAt(i, m4Tmp); });
+  holeWalls.receiveShadow = true;
+  const goalWall = new THREE.Mesh(new THREE.CylinderGeometry(GOAL_R, GOAL_R, BOARD_T, 32, 1, true), holeWallMat);
+  goalWall.position.set(st.goal.x, -BOARD_T / 2, st.goal.z); goalWall.receiveShadow = true;
+  const pitWalls = st.pits.map(p => {
+    // 盤の端に接する面は貼らない（谷がそのまま外へ抜ける）
+    const m = new THREE.Mesh(new THREE.BoxGeometry(p.x1 - p.x0, BOARD_T, p.z1 - p.z0), [p.bE ? invisMat : holeWallMat, p.bW ? invisMat : holeWallMat, invisMat, invisMat, p.bS ? invisMat : holeWallMat, p.bN ? invisMat : holeWallMat]);
+    m.position.set((p.x0 + p.x1) / 2, -BOARD_T / 2, (p.z0 + p.z1) / 2); m.receiveShadow = true;
+    return m;
+  });
+  // 穴の内側: 壁と同じ材を、円周 19cm・厚み 5cm に合わせて貼る
+  if (!holeWallMat.map) { const t = ww.color.clone(); t.repeat.set(2 * Math.PI * HOLE_R / WALL_TEX_M, BOARD_T / WALL_TEX_M); t.needsUpdate = true; holeWallMat.map = t; holeWallMat.needsUpdate = true; }
+  // 壁: マスごとの箱ではなく、続いている壁を1本の板にまとめ、木目を板の長い向きに通す
+  const wallsIn = plankMesh(st.wallBoxes.filter(b => !b.frame), wallMatIn), wallsFrame = plankMesh(st.wallBoxes.filter(b => b.frame), wallMatFrame);
+  if (!wallMatIn.map) for (const m of [wallMatIn, wallMatFrame, seesawMat, moverMat, roofMat]) { m.map = ww.color; m.normalMap = ww.normal; m.normalScale.set(0.5, 0.5); m.needsUpdate = true; }
+  // トンネルの屋根（両側の壁の上に載せる）
+  const roofs = plankMesh(st.roofs, roofMat, ROOF_T, WALL_H);
+  // シーソー: 支点で回る板（グループごと回す）と、動かない軸・柱
+  const ssParts = [];
+  for (const ss of st.seesaws) {
+    const grp = new THREE.Group(); grp.position.set(ss.px, ss.hp, ss.pz);
+    const len = ss.axis === 'x' ? ss.x1 - ss.x0 : ss.z1 - ss.z0, wid = ss.axis === 'x' ? ss.z1 - ss.z0 : ss.x1 - ss.x0;
+    const plank = new THREE.Mesh(ss.axis === 'x' ? new THREE.BoxGeometry(len, SS_T, wid) : new THREE.BoxGeometry(wid, SS_T, len), seesawMat);
+    plank.position.y = -SS_T / 2; plank.castShadow = true; plank.receiveShadow = true; grp.add(plank);
+    ss.group = grp;
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, wid + 0.02, 16), metal);
+    if (ss.axis === 'x') axle.rotation.x = Math.PI / 2; else axle.rotation.z = Math.PI / 2;
+    axle.position.set(ss.px, ss.hp - SS_T - 0.007, ss.pz);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.01, 0.2, 12), metal);
+    post.position.set(ss.px, ss.hp - SS_T - 0.11, ss.pz); post.castShadow = true;
+    ssParts.push(grp, axle, post);
+  }
+  // 動く壁（位置は描くたびに更新）
+  const moverMeshes = st.movers.map(m => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(m.x1 - m.x0, WALL_H, m.z1 - m.z0), moverMat); mesh.castShadow = true; mesh.receiveShadow = true; m.mesh = mesh; return mesh; });
+  goalRing = new THREE.Mesh(new THREE.TorusGeometry(GOAL_R + 0.003, 0.0032, 10, 48),
+    new THREE.MeshStandardMaterial({ color: 0x46c46a, emissive: 0x1e8f3e, emissiveIntensity: 0.6, metalness: 0.5, roughness: 0.3 }));   // ゴールの輪（緑）
+  goalRing.rotation.x = -Math.PI / 2; goalRing.position.set(st.goal.x, 0.0025, st.goal.z); goalRing.userData.ownMat = true;
+  boardParts = [top, bottom, ...sides, holeWalls, goalWall, ...pitWalls, wallsIn, wallsFrame, roofs, ...ssParts, ...moverMeshes, goalRing].filter(Boolean);
+  for (const c of st.checks) {   // チェックポイントの輪（通ると緑）
+    const m = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.0025, 8, 40),
+      new THREE.MeshStandardMaterial({ color: 0x5fb4e8, emissive: 0x1d5f8a, emissiveIntensity: 0.6, metalness: 0.4, roughness: 0.4 }));
+    m.rotation.x = -Math.PI / 2; m.position.set(c.x, 0.0025, c.z); m.userData.ownMat = true;
+    c.mesh = m; boardParts.push(m);
+  }
+  for (const m of boardParts) board.add(m);
+}
+
+const camBase = new THREE.Vector3();
+// 盤全体（1.2 × 0.9）が描く領域に収まる距離を、斜め上（約53°）の固定方向に取る
+function fitCamera(aspect) {
+  camera.aspect = aspect;
+  const vt = Math.tan(camera.fov / 2 * D2R), ht = vt * aspect;
+  const d = Math.max(0.86 / ht, 0.62 / vt, 1.3);
+  camera.position.set(0, 0.8, 0.6).normalize().multiplyScalar(d);
+  camera.lookAt(0, -0.02, 0.035);
+  camera.updateProjectionMatrix();
+  camBase.copy(camera.position);
+}
+let viewKey = '';
+function resize() {
+  renderer.setSize(innerWidth, innerHeight, false);
+  viewKey = '';   // 次に描くときにカメラを合わせ直す
+  fitCamera(innerWidth / innerHeight);
+}
+addEventListener('resize', () => { resize(); if (G.phase === 'ready') showOverlay(); });
+resize();
+
+function render(now) {
+  board.rotation.set(tilt.x * D2R * S.visual, 0, tilt.z * D2R * S.visual, 'XZY');
+  const st = G.stage;
+  if (st) {
+    for (const ss of st.seesaws) if (ss.group) { if (ss.axis === 'x') ss.group.rotation.set(0, 0, ss.phi); else ss.group.rotation.set(-ss.phi, 0, 0); }
+    for (const m of st.movers) if (m.mesh) m.mesh.position.set((m.x0 + m.x1) / 2 + m.ox, WALL_H / 2, (m.z0 + m.z1) / 2 + m.oz);
+  }
+  if (ball.mode === 'out') { ballMesh.position.copy(ball.o.p); ballMesh.visible = true; }
+  else {
+    ballMesh.position.set(ball.x, ball.y, ball.z);
+    // 穴を通り抜けて落ちていくところまで見せる。トンネルの中（屋根の下）にいる間は見えない
+    ballMesh.visible = ball.y > -0.3 && !(st && ball.mode === 'roll' && ball.h < WALL_H - 0.002 && inTunnel(st));
+  }
+  if (ball.mode === 'crush') { const k = Math.min(1, ball.t / 0.12); ballMesh.quaternion.identity(); ballMesh.scale.set(1 + 0.6 * k, 1 - 0.75 * k, 1 + 0.6 * k); ballMesh.position.y -= 0.75 * k * BALL_R; }
+  else if (ballMesh.scale.y !== 1) ballMesh.scale.set(1, 1, 1);
+  if (G.shake > 0) { const k = G.shake * 0.03; camera.position.set(camBase.x + (Math.random() - 0.5) * k, camBase.y + (Math.random() - 0.5) * k, camBase.z + (Math.random() - 0.5) * k); }
+  else if (G.shakeWas) camera.position.copy(camBase);
+  G.shakeWas = G.shake > 0;
+  if (goalRing) goalRing.material.emissiveIntensity = 0.45 + 0.35 * Math.sin(now * 0.004);
+  updateBlob();
+  // 面選びの間は、画面の上（メニューより上）の領域だけに盤を小さく描く
+  const W = innerWidth, H = innerHeight;
+  let vh = H;
+  if (G.phase === 'select') { const ov = $('#overlay'); if (!ov.hidden) vh = clamp(Math.floor(ov.getBoundingClientRect().top) - 6, 120, H); }
+  const key = W + 'x' + H + ':' + vh;
+  if (key !== viewKey) {
+    viewKey = key; fitCamera(W / vh);
+    // 上の領域（高さ vh）に盤が収まるように写し、その下（メニューの後ろ）も床が続くように描く範囲だけ下へ広げる
+    if (vh < H) camera.setViewOffset(W, vh, 0, 0, W, H); else camera.clearViewOffset();
+  }
+  renderer.render(scene, camera);
+}
+
+/* =====================================================================
+   音（Web Audio。転がり＝ノイズ1本のピッチと音量、衝突＝ワンショット）
+   ===================================================================== */
+const ROLL_GAIN = 0.5;   // 転がる音の大きさ。低い音は聞こえにくいので、以前のシャー音の約1.7倍（RMS）にしてある
+class Sfx {
+  constructor() { this.ctx = null; }
+  unlock() {
+    if (!this.ctx) { try { this.ctx = new AudioContext(); this.build(); } catch { return; } }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+  }
+  get on() { return this.ctx && this.ctx.state === 'running'; }
+  build() {
+    const c = this.ctx;
+    this.master = c.createGain(); this.master.gain.value = S.sound ? 0.8 : 0; this.master.connect(c.destination);
+    const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    let b = 0;
+    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; b = (b + 0.02 * w) / 1.02; d[i] = b * 3.5 + w * 0.12; }
+    this.noise = buf;
+    // 転がり: 低くこもったノイズ（ローパス＋板の低い響き）を、玉の回転に合わせた速さで揺らして「ゴロゴロ」にする
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+    this.rollF = c.createBiquadFilter(); this.rollF.type = 'lowpass'; this.rollF.Q.value = 1.2; this.rollF.frequency.value = 300;
+    this.rollBody = c.createBiquadFilter(); this.rollBody.type = 'peaking'; this.rollBody.frequency.value = 160; this.rollBody.Q.value = 1.2; this.rollBody.gain.value = 9;
+    this.rollAM = c.createGain(); this.rollAM.gain.value = 0.5;                                  // ここを揺らす
+    this.lfo = c.createOscillator(); this.lfo.type = 'triangle'; this.lfo.frequency.value = 8;   // 回転の速さ（玉の凹凸・木目を乗り越える回数）
+    const dep = c.createGain(); dep.gain.value = 0.45; this.lfo.connect(dep).connect(this.rollAM.gain);
+    this.lfo2 = c.createOscillator(); this.lfo2.frequency.value = 2.7;                            // ゆっくりした不規則さ
+    const dep2 = c.createGain(); dep2.gain.value = 0.15; this.lfo2.connect(dep2).connect(this.rollAM.gain);
+    this.rollG = c.createGain(); this.rollG.gain.value = 0;
+    src.connect(this.rollF).connect(this.rollBody).connect(this.rollAM).connect(this.rollG).connect(this.master);
+    src.start(); this.lfo.start(); this.lfo2.start();
+  }
+  setOn(on) { if (this.master) this.master.gain.value = on ? 0.8 : 0; }
+  roll(speed, on) {
+    if (!this.on) return;
+    const t = this.ctx.currentTime, s = clamp(speed / 1.1, 0, 1);
+    this.rollG.gain.setTargetAtTime(on ? Math.pow(s, 0.9) * ROLL_GAIN : 0, t, 0.03);
+    this.rollF.frequency.setTargetAtTime(220 + 520 * s, t, 0.05);    // 速いほど少し明るく
+    this.lfo.frequency.setTargetAtTime(5 + 28 * s, t, 0.05);         // 速いほど細かくゴロゴロ
+  }
+  env(node, t, peak, dur) { const g = this.ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0005, t + dur); node.connect(g).connect(this.master); return g; }
+  hit(v) {
+    if (!this.on) return;
+    const vol = clamp(Math.pow(Math.abs(v) / 0.9, 1.5), 0, 1);
+    if (!(vol >= 0.02)) return;
+    const c = this.ctx, t = c.currentTime;
+    const n = c.createBufferSource(); n.buffer = this.noise; n.playbackRate.value = 1.5;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2200; f.Q.value = 1.4;
+    n.connect(f); this.env(f, t, vol * 0.9, 0.05); n.start(t, Math.random()); n.stop(t + 0.08);
+    const o = c.createOscillator(); o.frequency.setValueAtTime(320, t); o.frequency.exponentialRampToValueAtTime(140, t + 0.06);
+    this.env(o, t, vol * 0.35, 0.08); o.start(t); o.stop(t + 0.1);
+  }
+  fall() {
+    if (!this.on) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator();
+    o.type = 'triangle'; o.frequency.setValueAtTime(620, t); o.frequency.exponentialRampToValueAtTime(110, t + 0.45);
+    this.env(o, t, 0.28, 0.5); o.start(t); o.stop(t + 0.55);
+  }
+  goal() {
+    if (!this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((fq, i) => { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = fq; this.env(o, t + i * 0.09, 0.22, 0.5); o.start(t + i * 0.09); o.stop(t + i * 0.09 + 0.55); });
+  }
+  beep(fq = 880) {
+    if (!this.on) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator(); o.type = 'sine'; o.frequency.value = fq;
+    this.env(o, t, 0.18, 0.15); o.start(t); o.stop(t + 0.2);
+  }
+  jump() {
+    if (!this.on) return;
+    const c = this.ctx, t = c.currentTime, o = c.createOscillator();
+    o.type = 'sine'; o.frequency.setValueAtTime(260, t); o.frequency.exponentialRampToValueAtTime(560, t + 0.12);
+    this.env(o, t, 0.16, 0.16); o.start(t); o.stop(t + 0.2);
+  }
+  out() {
+    if (!this.on) return;
+    const c = this.ctx, t = c.currentTime, n = c.createBufferSource(); n.buffer = this.noise; n.playbackRate.value = 2;
+    const f = c.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 2; f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(2600, t + 0.35);
+    n.connect(f); this.env(f, t, 0.5, 0.45); n.start(t, Math.random()); n.stop(t + 0.5);
+    const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(300, t); o.frequency.exponentialRampToValueAtTime(90, t + 0.5);
+    this.env(o, t, 0.08, 0.5); o.start(t); o.stop(t + 0.55);
+  }
+  check() {
+    if (!this.on) return;
+    const c = this.ctx, t = c.currentTime;
+    [880, 1320].forEach((fq, i) => { const o = c.createOscillator(); o.type = 'triangle'; o.frequency.value = fq; this.env(o, t + i * 0.07, 0.16, 0.25); o.start(t + i * 0.07); o.stop(t + i * 0.07 + 0.3); });
+  }
+}
+const sfx = new Sfx();
+
+/* =====================================================================
+   振動（HD 振動）
+   転がり: 低い帯域 70〜160Hz と高い帯域 180〜560Hz を速さで上げ、
+           位置で決まる板のむら（値ノイズ）と細かいざらつき（毎回ランダム）で振幅を揺らす。
+           木目は奥行き方向に並んでいるので、奥・手前へ転がると高い帯域が強くなる。
+   左右:   玉の位置で左右のアクチュエーターに振り分ける（等パワー）。衝突は壁のある側へ。
+   送信:   約 66 回/秒（15ms ごと）、振動が無いときは 0 を3回送って止める。
+   ===================================================================== */
+const hash1 = i => { const s = Math.sin(i * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const vnoise = x => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hash1(i) * (1 - u) + hash1(i + 1) * u; };
+const ballPan = () => (G.stage ? clamp(ball.x / (G.stage.width / 2), -1, 1) : 0);
+
+// 強弱のつけ方（送る直前に変換する）
+//  amp  : 振幅そのものを変える（純正プロコンの HD 振動向け）
+//  pulse: 強い振動を約30msずつ区切り、止める時間の割合で強弱をつける（振幅の差が出にくい機種向け）
+//  both : 振幅と区切りの両方に √強さ ずつ割り振る（掛けると元の強さ）
+const ON_RUN = 2;   // 1回のオンの長さ（パケット数、約30ms。モーターが回り始めるのに要る長さ）
+class Haptics {
+  constructor() {
+    this.fx = []; this.acc = 0; this.zeroLeft = 0; this.dist = 0; this.last = null; this.sent = 0; this.log = [];
+    this.pw = [{ on: false, n: 0, prev: 0 }, { on: false, n: 0, prev: 0 }];   // 左右それぞれのオンオフ状態
+    this.forceMode = null; this.forceUntil = 0;
+  }
+  get mode() { return this.forceMode && performance.now() < this.forceUntil ? this.forceMode : S.rumbleMode; }
+  // 1パケットぶんのオンオフを決める。強さが急に上がったら（衝突など）待たずにすぐオン
+  pulseOn(st, level) {
+    const jump = level - st.prev > 0.3; st.prev = level;
+    if (level < 0.02) { st.on = false; st.n = 0; return false; }
+    if (level >= 0.9 || jump) { st.on = true; st.n = 0; return true; }
+    st.n++;
+    if (st.on) { if (st.n >= ON_RUN) { st.on = false; st.n = 0; } }
+    else if (st.n >= ON_RUN * (1 - level) / level) { st.on = true; st.n = 0; }
+    return st.on;
+  }
+  shapeOut(s, i, mode) {
+    const level = Math.max(s.la, s.ha);
+    if (mode === 'amp') return;
+    const duty = mode === 'pulse' ? level : Math.sqrt(level);
+    const on = this.pulseOn(this.pw[i], duty);
+    const k = !on || level <= 0 ? 0 : (mode === 'pulse' ? 0.95 : Math.sqrt(level)) / level;   // 強い方の帯域をこの振幅にそろえる
+    s.la = Math.min(0.95, s.la * k); s.ha = Math.min(0.95, s.ha * k);
+  }
+  // 強弱テスト: 弱→強の5段階を、決まったつけ方で鳴らす
+  testStrength(kind) {
+    const lv = [0.15, 0.3, 0.5, 0.7, 0.95], on = 0.5, gap = 0.35, name = { amp: '振幅', pulse: 'オンオフ間隔', low: '低い帯域だけ', high: '高い帯域だけ' }[kind];
+    this.fx = [];
+    this.forceMode = kind === 'pulse' ? 'pulse' : 'amp'; this.forceUntil = performance.now() + lv.length * (on + gap) * 1000;
+    lv.forEach((a, i) => {
+      this.add({ delay: i * (on + gap), dur: on, flat: true, lf: 160, la: kind === 'high' ? 0 : a, hf: 320, ha: kind === 'low' ? 0 : a, pan: 0 });
+      setTimeout(() => flash(`${name}　${i + 1} / 5（${a.toFixed(2)}）`), i * (on + gap) * 1000);
+    });
+  }
+  add(e) { if (!S.rumble) return; e.t = 0; e.delay = e.delay || 0; this.fx.push(e); if (this.fx.length > 24) this.fx.shift(); }
+  /* ---- 出来事の振動 ----
+     強弱が出ない機種でも区別できるように、強さではなく「リズムと長さ」で表す（オン/オフの並び）。
+     rumbleRoll を入れたとき（強弱が出る機種）は、振幅で表す細かい版を使う */
+  pattern(segs, pan = 0) {   // segs = [オン秒, オフ秒, オン秒, ...]
+    let t = 0;
+    segs.forEach((d, i) => { if (i % 2 === 0) this.add({ delay: t, dur: d, flat: true, lf: 160, la: 0.9, hf: 320, ha: 0.9, pan }); t += d; });
+  }
+  start() { this.pattern([0.06, 0.07, 0.06]); }                         // ブッ、ブッ
+  impact(v, nx = 0) {
+    const pan = clamp(-nx * 0.9 + ballPan() * 0.3, -1, 1);
+    if (S.rumbleRoll) {
+      const a = Math.pow(clamp(v / 0.7, 0, 1), 0.8) * 0.95;
+      if (a >= 0.06) this.add({ dur: 0.07, lf: 110, la: a, hf: 280, ha: a * 0.6, pan });
+      return;
+    }
+    const now = this.clock || 0;   // ゲーム内の時間（秒）
+    if (v < 0.12 || now < (this.wallUntil || 0)) return;                  // かすっただけ・跳ね返りの連打は無視
+    const d = 0.035 + 0.06 * clamp((v - 0.12) / 0.55, 0, 1);              // 強く当たるほど長く（35〜95ms）
+    this.wallUntil = now + 0.12;
+    this.pattern([d], pan);
+  }
+  fall() {
+    if (S.rumbleRoll) {
+      this.add({ dur: 0.42, lf: 120, lfTo: 45, la: 0.5, hf: 240, hfTo: 90, ha: 0.25, pan: ballPan(), lin: true });
+      this.add({ delay: 0.33, dur: 0.07, lf: 70, la: 0.6, hf: 160, ha: 0.3, pan: ballPan() });   // 底に当たる「コトン」
+      return;
+    }
+    this.pattern([0.35, 0.09, 0.05], ballPan());                          // ブーーー、ッ（底に当たる）
+  }
+  goal() {
+    if (S.rumbleRoll) { [0, 0.1, 0.2].forEach((d, i) => this.add({ delay: d, dur: 0.08, lf: 160, la: 0.2, hf: 640 + 160 * i, ha: 0.5, pan: 0 })); return; }
+    this.pattern([0.07, 0.07, 0.07, 0.07, 0.25]);                         // ブ、ブ、ブーー
+  }
+  out() { this.pattern([0.08, 0.05, 0.3], ballPan()); }                // ブッ、ブーーー（盤から飛び出した）
+  thud() { this.pattern([0.12]); }                                       // 床に落ちた
+  // 細かい振動（rumbleRoll のときだけ）
+  land(v) {
+    if (!S.rumbleRoll) return;
+    const a = Math.pow(clamp(v / 0.5, 0, 1), 0.8) * 0.9;
+    if (a < 0.06) return;
+    this.add({ dur: 0.08, lf: 85, la: a, hf: 200, ha: a * 0.4, pan: ballPan() });
+  }
+  jump() { if (S.rumbleRoll) this.add({ dur: 0.05, lf: 150, la: 0.35, hf: 300, ha: 0.15, pan: ballPan() }); }
+  check() { if (S.rumbleRoll) this.add({ dur: 0.06, lf: 160, la: 0.1, hf: 520, ha: 0.4, pan: 0 }); }
+  preview(ev) {   // 設定パネルの試し鳴らし
+    const old = S.rumbleRoll; S.rumbleRoll = false; this.fx = []; this.wallUntil = 0;
+    if (ev === 'start') this.start(); else if (ev === 'wall') this.impact(0.2, 0); else if (ev === 'wallHard') this.impact(0.8, 0);
+    else if (ev === 'fall') this.fall(); else if (ev === 'goal') this.goal();
+    S.rumbleRoll = old;
+  }
+  test() {   // 左から右へ、だんだん速く転がる感じ → 左の壁・右の壁に当たる
+    for (let i = 0; i <= 10; i++) this.add({ delay: i * 0.1, dur: 0.12, lf: 70 + 9 * i, la: 0.15 + 0.03 * i, hf: 200 + 36 * i, ha: 0.08 + 0.02 * i, pan: -1 + i * 0.2 });
+    this.add({ delay: 1.3, dur: 0.07, lf: 110, la: 0.8, hf: 280, ha: 0.5, pan: -1 });
+    this.add({ delay: 1.6, dur: 0.07, lf: 110, la: 0.8, hf: 280, ha: 0.5, pan: 1 });
+  }
+  // すぐに止める（一時停止・タブを隠したとき・切断）
+  silence() {
+    this.fx = []; this.zeroLeft = 0;
+    let n = 0;
+    const tryOff = () => { if (!pad.canRumble) return; if (pad.rumble(RUMBLE_OFF, RUMBLE_OFF)) n++; if (n < 2) setTimeout(tryOff, 25); };
+    tryOff();
+  }
+  update(dt) {
+    this.clock = (this.clock || 0) + dt;
+    const L = { lf: 160, la: 0, hf: 320, ha: 0, ml: 0, mh: 0 }, R = { lf: 160, la: 0, hf: 320, ha: 0, ml: 0, mh: 0 };
+    const mix = (pan, lf, la, hf, ha) => {
+      const p = clamp(pan * S.rumblePan, -1, 1), th = (p + 1) * Math.PI / 4;
+      const w = [Math.cos(th) * Math.SQRT2, Math.sin(th) * Math.SQRT2];
+      [L, R].forEach((s, i) => {
+        const a = la * w[i], b = ha * w[i];
+        s.la += a; s.ha += b;
+        if (a > s.ml) { s.ml = a; s.lf = lf; }   // 周波数は一番強い成分のもの
+        if (b > s.mh) { s.mh = b; s.hf = hf; }
+      });
+    };
+    // 転がり（プレイ中・接地中）
+    if (S.rumble && S.rumbleRoll && G.phase === 'play' && ball.mode === 'roll' && ball.h <= 0) {
+      const s = Math.hypot(ball.vx, ball.vz);
+      if (s > 0.015) {
+        const sn = clamp(s / 0.8, 0, 1);
+        this.dist += s * dt;
+        const knot = vnoise(this.dist / 0.035);           // 板のむら（位置で決まる）
+        const cross = Math.abs(ball.vz) / s;               // 木目を横切る割合
+        // 遅いと弱く、速いと強く（揺らぎは控えめにして、速さの差が埋もれないようにする）
+        const la = (0.06 + 0.52 * Math.pow(sn, 0.9)) * (0.85 + 0.3 * knot) * (0.85 + 0.3 * Math.random());
+        const ha = (0.03 + 0.25 * sn) * (0.5 + 0.5 * cross) * (0.7 + 0.6 * Math.random());
+        mix(ballPan(), 70 + 90 * sn, la, 180 + 380 * sn, ha);
+      }
+      if (ball.sink > 0) mix(ballPan(), 60, clamp(ball.sink / (0.3 * BALL_R), 0, 1) * 0.35, 200, 0.05);   // 穴の縁でぐらつく
+    }
+    // 一回きりの効果
+    for (const e of this.fx) {
+      if (e.delay > 0) { e.delay -= dt; continue; }
+      e.t += dt;
+      const k = clamp(e.t / e.dur, 0, 1), env = e.flat ? 1 : e.lin ? 1 - k : Math.exp(-3.5 * k) * (1 - k * 0.3);
+      mix(e.pan || 0, e.lfTo ? e.lf + (e.lfTo - e.lf) * k : e.lf, e.la * env, e.hfTo ? e.hf + (e.hfTo - e.hf) * k : e.hf, e.ha * env);
+    }
+    this.fx = this.fx.filter(e => e.delay > 0 || e.t < e.dur);
+
+    this.acc += dt;
+    if (this.acc < 0.015) return;
+    if (pad.canRumble && pad.rSending) return;   // 前の送信が終わるまで待つ（オンオフの並びが崩れないように）
+    this.acc = 0;
+    const gn = S.rumble ? S.rumbleGain : 0, mode = this.mode;
+    for (const s of [L, R]) { s.la = Math.min(0.95, s.la * gn); s.ha = Math.min(0.95, s.ha * gn); }
+    this.lastLevel = [Math.max(L.la, L.ha), Math.max(R.la, R.ha)];
+    // 強弱のつけ方の変換は「転がりも震える」設定のときだけ（出来事の振動はそれ自体がオン/オフの並び）
+    if (S.rumbleRoll || (this.forceMode && performance.now() < this.forceUntil)) { this.shapeOut(L, 0, mode); this.shapeOut(R, 1, mode); }
+    const any = L.la + L.ha + R.la + R.ha > 0.005;
+    if (any) this.zeroLeft = 3;
+    else if (this.zeroLeft > 0) this.zeroLeft--;
+    else { this.last = null; return; }
+    this.last = { L: { lf: L.lf, la: L.la, hf: L.hf, ha: L.ha }, R: { lf: R.lf, la: R.la, hf: R.hf, ha: R.ha } };
+    if (G.recordRumble) { this.log.push({ ...this.last, level: this.lastLevel, mode }); if (this.log.length > 400) this.log.shift(); }
+    if (pad.rumble(this.last.L, this.last.R)) this.sent++;
+  }
+}
+const haptics = new Haptics();
+
+/* =====================================================================
+   進行
+   ===================================================================== */
+const best = load('tiltmaze.best', {});
+const fmtT = t => t.toFixed(2);
+let stageTimes = [];
+
+function previewStage(i) {   // 盤を作って並べるだけ（面選びの画面の裏に見せる）
+  G.stageIdx = i; G.stage = parseStage(STAGES[i]);
+  setBallColor(i);
+  buildBoard(G.stage);
+  G.time = 0; G.falls = 0;
+  resetStageState();
+  resetChecks();
+  respawn(false);
+  tilt.x = tilt.z = 0;
+}
+function gotoStage(i) {
+  if (G.stageIdx !== i || !G.stage || G.previewed !== i) previewStage(i);
+  G.previewed = null;
+  G.phase = 'ready';
+  if (i === 0) stageTimes = [];
+  showOverlay();
+}
+function openSelect() {
+  G.phase = 'select'; G.sel = G.stageIdx || 0; keepAwake(false); sfx.roll(0, false); haptics.silence(); closePanel();
+  previewStage(G.sel); G.previewed = G.sel;
+  showOverlay();
+}
+let selPrevT = 0;
+// 面選びの一覧が今何列で並んでいるか（画面の幅で 2〜5 列に変わる）
+function gridCols() {
+  const bs = [...document.querySelectorAll('#overlay button[data-stage]')];
+  if (!bs.length) return 3;
+  const top = bs[0].offsetTop; return Math.max(1, bs.filter(b => b.offsetTop === top).length);
+}
+function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
+  const n = STAGES.length, j = clamp(G.sel + d, 0, n - 1);
+  if (j === G.sel) return;
+  G.sel = j; sfx.beep(520);
+  previewStage(j); G.previewed = j;
+  showOverlay();
+}
+function startPlay() {
+  if (G.src === 'gyro' || G.src === 'device' || (pad.connected && motion.ready)) doCalib(true);
+  keepAwake(true);
+  G.phase = 'play'; G.time = 0; G.falls = 0;
+  resetStageState();
+  resetChecks();
+  respawn(false); ball.mode = 'roll';
+  sfx.beep(880); haptics.start();
+  showOverlay();
+}
+function retry() {
+  G.phase = 'play'; G.time = 0; G.falls = 0;
+  resetStageState();
+  resetChecks();
+  respawn(true); sfx.beep(660); haptics.start();
+  showOverlay();
+}
+function pause() { if (G.phase !== 'play') return; G.phase = 'pause'; sfx.roll(0, false); haptics.silence(); keepAwake(false); showOverlay(); }
+function resume() { if (G.phase !== 'pause') return; G.phase = 'play'; keepAwake(true); closePanel(); showOverlay(); }
+function stageClear() {
+  if (G.phase !== 'play') return;
+  G.phase = 'clear';
+  const k = String(G.stageIdx), prev = best[k];
+  G.newRec = prev == null || G.time < prev;
+  if (G.newRec) { best[k] = +G.time.toFixed(2); save('tiltmaze.best', best); }
+  stageTimes[G.stageIdx] = { time: G.time, falls: G.falls };
+  logEv({ ev: 'clear', stage: G.stageIdx + 1, time: +G.time.toFixed(2), falls: G.falls, input: G.src, settings: { ...S } });
+  showOverlay();
+}
+function nextStage() {
+  if (G.stageIdx + 1 < STAGES.length) gotoStage(G.stageIdx + 1);
+  else { G.phase = 'allclear'; showOverlay(); }
+}
+
+function act(a) {
+  if (a === 'select') { openSelect(); return; }
+  switch (G.phase) {
+    case 'select': if (a === 'a') gotoStage(G.sel); break;
+    case 'ready': if (a === 'a') startPlay(); else if (a === 'b') openSelect(); else if (a === 'recal') doCalib(); break;
+    case 'play': if (a === 'a' || a === 'b') jump('button'); else if (a === 'pause') pause(); else if (a === 'recal') doCalib(); else if (a === 'retry') retry(); break;
+    case 'pause': if (a === 'pause' || a === 'a' || a === 'b') resume(); else if (a === 'retry') retry(); else if (a === 'recal') doCalib(); break;
+    case 'clear': if (a === 'a') nextStage(); else if (a === 'b' || a === 'retry') retry(); break;
+    case 'allclear': if (a === 'a') openSelect(); else if (a === 'b' || a === 'retry') retry(); break;
+  }
+}
+
+/* ---------- 画面 ---------- */
+const usingPad = () => pad.connected;
+function keysHelp() {
+  if (G.phase === 'select') return usingPad() ? '十字キー/スティックで選ぶ　<kbd>A</kbd> 決定' : isTouch ? '面をタップして選ぶ' : 'クリック、または <kbd>↑↓←→</kbd> で選んで <kbd>Space</kbd>';
+  if (!usingPad() && isTouch) return '画面をタップ: 開始・次へ・ジャンプ　<b>上に振る</b>: ジャンプ　右上の「設定」: 一時停止';
+  return usingPad()
+    ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>L</kbd>/<kbd>R</kbd> 水平の合わせ直し　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
+    : 'クリック/<kbd>Space</kbd> 開始・次へ・ジャンプ　<kbd>↑↓←→</kbd> でも傾く　<kbd>Esc</kbd> 一時停止　<kbd>R</kbd> やり直し';
+}
+function showOverlay() {
+  const o = $('#overlay'), st = G.stage, n = G.stageIdx + 1, N = STAGES.length;
+  const b = best[String(G.stageIdx)];
+  let h = '';
+  if (G.phase === 'select') {
+    h = `<h2>Gravity in Hand</h2><p>遊ぶ面を選んでください</p><div class="stages">` + STAGES.map((sd, i) => {
+      const bb = best[String(i)];
+      return `<button data-stage="${i}" class="${i === G.sel ? 'sel' : ''}"><b>${i + 1}</b>${sd.name}<small>${bb != null ? `ベスト ${fmtT(bb)} 秒` : '&nbsp;'}</small></button>`;
+    }).join('') + `</div>`;
+  } else if (G.phase === 'ready') {
+    h = `<h2>STAGE ${n} / ${N}　${st.name}</h2>
+      <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${st.hint ? `<p>${st.hint}</p>` : ''}`;
+    if (usingPad()) h += S.input === 'stick'
+      ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。<kbd>A</kbd> で開始。</p>`
+      : `<p>コントローラーを<b>楽な姿勢で水平に</b>持って <kbd>A</kbd>。<br>そのときの持ち方が「水平」になります。</p>`;
+    else if (isTouch && hasOrient) {
+      if (devLive()) h += `<p>本体を<b>楽な姿勢で水平に</b>持って「開始」。<br>そのときの持ち方が「水平」になります。</p>`;
+      else if (!window.isSecureContext) h += `<p>傾きセンサーは <b>https</b> のページでしか使えません。</p>`;
+      else h += `<p>本体を傾けて遊びます。まず下のボタンで<b>傾きセンサー</b>を使えるようにしてください。</p>${dev.denied ? '<p>許可されませんでした。Safari を開き直すか、設定アプリ → Safari →「モーションと画面の向きのアクセス」を確認してください。</p>' : ''}`;
+      if (innerHeight > innerWidth) h += `<p>横向きにすると盤が大きく見えます。</p>`;
+    }
+    else h += `<p><b>マウスの方向へ</b>盤が傾きます（画面の中央が水平）。<br>コントローラーは右上の「接続」から。</p>`;
+    if (b != null) h += `<p>ベスト ${fmtT(b)} 秒</p>`;
+    const needSensor = !usingPad() && isTouch && hasOrient && !devLive() && window.isSecureContext;
+    h += needSensor ? `<div class="btns"><button class="primary" data-sensor="1">傾きセンサーを使う</button><button data-act="a">センサーなしで開始</button></div>`
+      : `<div class="btns"><button class="primary" data-act="a">開始</button><button data-act="select">面を選ぶ</button></div>`;
+  } else if (G.phase === 'pause') {
+    h = `<h2>一時停止</h2><p>傾きは無視しています。</p>
+      <div class="btns"><button class="primary" data-act="a">再開</button><button data-act="retry">やり直し</button><button data-act="select">面を選ぶ</button><button data-open="settings">設定</button>${usingPad() || devLive() ? '<button data-act="recal">水平を合わせ直す</button>' : ''}</div>`;
+  } else if (G.phase === 'clear') {
+    h = `<h2>STAGE ${n} クリア！</h2><div class="big">${fmtT(G.time)} 秒</div>
+      <p>落下 ${G.falls} 回　${G.newRec ? '<span class="rec">ベスト更新</span>' : `ベスト ${fmtT(b)} 秒`}</p>
+      <div class="btns"><button class="primary" data-act="a">${n < N ? '次のステージへ' : '結果を見る'}</button><button data-act="b">もう一度</button><button data-act="select">面を選ぶ</button></div>`;
+  } else if (G.phase === 'allclear') {
+    const tot = stageTimes.reduce((s, x) => s + (x ? x.time : 0), 0), fl = stageTimes.reduce((s, x) => s + (x ? x.falls : 0), 0);
+    const rows = STAGES.map((s, i) => stageTimes[i] ? `${i + 1}. ${s.name}　${fmtT(stageTimes[i].time)} 秒（落下 ${stageTimes[i].falls}）` : `${i + 1}. ${s.name}　—`).join('<br>');
+    h = `<h2>全ステージクリア</h2><div class="big">${fmtT(tot)} 秒</div><p>${rows}</p><p>落下 合計 ${fl} 回</p>
+      <div class="btns"><button class="primary" data-act="select">面を選ぶ</button><button data-act="b">最後の面をもう一度</button></div>`;
+  }
+  if (h) h += `<div class="keys">${keysHelp()}</div>`;
+  o.innerHTML = h; o.hidden = !h;
+  o.classList.toggle('sel', G.phase === 'select');
+}
+$('#overlay').addEventListener('click', e => {
+  const t = e.target.closest('button'); if (!t) return;
+  sfx.unlock();
+  if (t.dataset.sensor) { enableDeviceSensors(); return; }
+  if (t.dataset.stage) { gotoStage(+t.dataset.stage); return; }
+  if (t.dataset.act) act(t.dataset.act);
+  if (t.dataset.open === 'settings') openPanel();
+});
+
+$('#overlay').addEventListener('pointerover', e => {
+  const t = e.target.closest && e.target.closest('button[data-stage]');
+  if (!t || G.phase !== 'select') return;
+  const i = +t.dataset.stage; if (i !== G.sel) { G.sel = i; previewStage(i); G.previewed = i; for (const bt of $('#overlay').querySelectorAll('button[data-stage]')) bt.classList.toggle('sel', +bt.dataset.stage === i); }
+});
+
+let toastT = 0;
+function flash(msg) { const t = $('#toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => (t.style.opacity = 0), 1600); }
+
+function updateHud() {
+  const sel = G.phase === 'select';
+  $('#hTime').hidden = sel; $('#hSub').hidden = sel; meter.hidden = sel;
+  $('#hStage').textContent = sel ? '面を選ぶ' : `STAGE ${G.stageIdx + 1}　${G.stage.name}`;
+  $('#hTime').textContent = fmtT(G.time);
+  const b = best[String(G.stageIdx)];
+  $('#hSub').textContent = `落下 ${G.falls}` + (b != null ? `　ベスト ${fmtT(b)}` : '');
+}
+let lastStatus = '';
+function updateStatus() {
+  let s;
+  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && !calib.C ? '（水平未設定）' : ''}`;
+  else if (G.src === 'device') s = `<b>本体の傾き</b> ${dev.rate}/秒${!calib.C ? '（水平未設定）' : ''}`;
+  else if (isTouch && hasOrient) s = dev.denied ? '傾きセンサーが使えません' : '傾きセンサー未使用';
+  else if (!pad.supported) s = 'WebHID 非対応のブラウザ（Mac の Chrome / Edge で開く）｜<b>マウス</b>で操作';
+  else s = G.src === 'keys' ? '<b>矢印キー</b>で操作' : '<b>マウス</b>で操作（中央が水平）';
+  if (s !== lastStatus) { $('#status').innerHTML = s; lastStatus = s; }
+  $('#btnConnect').hidden = !pad.supported || pad.connected;
+}
+
+// 傾きメーター: 外円 = 最大傾斜、輪 = 入力の目標、点 = 実際の盤（玉が転がる方向に描く）
+const meter = $('#meter'), mg = meter.getContext('2d');
+function drawMeter() {
+  const W = 320, cx = 140, cy = 128, R = 104, sc = R / S.maxTilt;
+  mg.clearRect(0, 0, W, 320);
+  // 縦棒: 振り上げの速さ（直近の山を保持）。黄色い線＝跳ぶしきい値
+  const fl = G.src === 'device' ? dev : motion;
+  if ((motion.qInit && (pad.connected || G.forceSrc === 'gyro')) || G.src === 'device') {
+    const x = 284, top = 28, bot = 232, vmax = Math.max(1.5, S.jumpTh * 2), Y = v => bot - clamp(v / vmax, 0, 1) * (bot - top);
+    mg.fillStyle = 'rgba(10,12,18,0.55)'; mg.fillRect(x - 4, top - 4, 30, bot - top + 8);
+    const v = Math.max(0, fl.vHold || 0);
+    mg.fillStyle = v >= S.jumpTh ? '#7bd88f' : 'rgba(255,255,255,0.7)';
+    mg.fillRect(x, Y(v), 22, bot - Y(v));
+    mg.fillStyle = '#f2c14e'; mg.fillRect(x - 4, Y(S.jumpTh) - 1.5, 30, 3);
+    mg.fillStyle = 'rgba(243,239,230,0.85)'; mg.font = '20px system-ui, sans-serif'; mg.textAlign = 'center';
+    mg.fillText(S.jump ? '跳' : '—', x + 11, bot + 30);
+  }
+  mg.fillStyle = 'rgba(10,12,18,0.55)'; mg.beginPath(); mg.arc(cx, cy, R + 14, 0, Math.PI * 2); mg.fill();
+  mg.strokeStyle = 'rgba(255,255,255,0.25)'; mg.lineWidth = 2;
+  mg.beginPath(); mg.arc(cx, cy, R, 0, Math.PI * 2); mg.stroke();
+  mg.setLineDash([6, 6]); mg.beginPath(); mg.arc(cx, cy, R / 2, 0, Math.PI * 2); mg.stroke(); mg.setLineDash([]);
+  mg.beginPath(); mg.moveTo(cx - R, cy); mg.lineTo(cx + R, cy); mg.moveTo(cx, cy - R); mg.lineTo(cx, cy + R); mg.stroke();
+  const P = t => [cx - t.z * sc, cy + t.x * sc];
+  const [tx, ty] = P(target); mg.strokeStyle = '#f2c14e'; mg.lineWidth = 3; mg.beginPath(); mg.arc(tx, ty, 11, 0, Math.PI * 2); mg.stroke();
+  const [ax, ay] = P(tilt); mg.fillStyle = '#fff'; mg.beginPath(); mg.arc(ax, ay, 7, 0, Math.PI * 2); mg.fill();
+  mg.fillStyle = 'rgba(243,239,230,0.85)'; mg.font = '22px system-ui, sans-serif'; mg.textAlign = 'center';
+  const mag = Math.hypot(tilt.x, tilt.z);
+  let txt = `盤 ${mag.toFixed(1)}°`;
+  if (G.src === 'gyro' || G.src === 'device') txt += `　手 ${Math.hypot(handRaw.x, handRaw.z).toFixed(1)}°`;
+  mg.fillText(txt, cx, 300);
+}
+
+/* ---------- 設定パネル ---------- */
+const SPEC = [
+  { k: 'gain', label: '感度（ゲイン）', min: 0.5, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '×', note: '手の傾き × 倍率 ＝ 盤の傾き。上限に近づくと緩やかに頭打ち。ジャイロのみ。' },
+  { k: 'maxTilt', label: '最大傾斜', min: 20, max: 120, step: 1, fmt: v => v + '°', note: '20〜120°。90°を超えると盤が裏返り、玉は盤から離れて場外へ落ちる。小さく傾けたときの効きは感度で決まる（Monkey Ball 23°、Neverball 20°）。' },
+  { k: 'fling', label: '激しく動かしたときの跳ね上げ', min: 0, max: 0.2, step: 0.005, fmt: v => v.toFixed(3), note: '盤を急に動かして止めると、玉が置いていかれて浮く。大きいほど浮きやすく、枠の外へ飛び出しやすい。0 で跳ねない。手で傾けるとき（ジャイロ・iPhone）だけ効く。' },
+  { k: 'tau', label: '追従の遅れ τ', min: 0, max: 150, step: 5, fmt: v => v + ' ms', note: '盤が目標の角度に追いつくまでの遅れ。0 で即座、SMB ≈75、Neverball 50。' },
+  { k: 'tighten', label: '中立の吸収', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '°', note: 'この角度より小さい手の傾きを弱める（手ブレで玉がじわじわ動くのを防ぐ）。' },
+  { k: 'visual', label: '見た目の傾き倍率', min: 0.3, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '画面上の盤の傾きだけを変える（物理は同じ）。SMB は 0.6。' },
+  { k: 'damp', label: 'ブレーキ（減衰 k）', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + ' /s', note: '大きいほど玉がすぐ止まる。0.6 ＝ SMB 相当（慣性が残る）、2〜3 で「傾けた分だけ進む」感じ。' },
+  { k: 'grav', label: '重力（転がる速さ）', min: 0.4, max: 2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '' },
+  { k: 'wallFric', label: '壁の摩擦', min: 0, max: 0.5, step: 0.01, fmt: v => v.toFixed(2), note: '0 で壁に沿ってつるつる滑る。大きいほどぶつかったときに勢いが落ちる。' },
+];
+const SPEC_R = [
+  { k: 'rumbleGain', label: '振動の強さ', min: 0, max: 1.5, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '強弱が出ない機種では、下げすぎると震えなくなるだけ。' },
+  { k: 'rumblePan', label: '左右で玉の位置を伝える', min: 0, max: 1, step: 0.05, fmt: v => v.toFixed(2), note: '0 で左右同じ、1 で玉のいる側だけが震える。' },
+];
+const SPEC_J = [
+  { k: 'jumpTh', label: '振り上げのしきい値', min: 0.2, max: 1.5, step: 0.05, fmt: v => v.toFixed(2) + ' m/s', note: '小さいほど軽く振るだけで跳ぶ。左下の縦棒（上へ振った速さ）が黄色い線を超えると跳ぶ。傾けただけで跳ぶなら大きく。' },
+  { k: 'jumpH', label: '跳ぶ高さ', min: 0.5, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '強く振るほど少し高く跳ぶ。壁は越えられない高さに抑えている。' },
+];
+const ALL_SPEC = [...SPEC, ...SPEC_R, ...SPEC_J];
+const sliderHtml = s => `<label class="sl"><span>${s.label}</span><output id="o_${s.k}"></output>
+    <input type="range" id="s_${s.k}" min="${s.min}" max="${s.max}" step="${s.step}"></label>${s.note ? `<p class="note">${s.note}</p>` : ''}`;
+const PRESETS = {
+  std: { gain: 2, maxTilt: 120, tau: 60, tighten: 1, visual: 0.6, damp: 0.6, grav: 1 },
+  one: { gain: 1, maxTilt: 120, tau: 40, tighten: 0.5, visual: 1.0, damp: 0.6, grav: 1 },
+  vel: { gain: 2, maxTilt: 120, tau: 60, tighten: 1, visual: 0.6, damp: 2.5, grav: 1.3 },
+};
+function buildPanel() {
+  let h = `<div class="ph"><b>設定</b><button id="pClose">閉じる</button></div>
+    <div class="sec">プリセット</div>
+    <div class="row"><button data-preset="std">標準</button><button data-preset="one">1対1</button><button data-preset="vel">すぐ止まる</button></div>
+    <p class="note">標準＝Monkey Ball 風（感度2倍・見た目0.6倍）。1対1＝手の傾き＝盤の傾き。すぐ止まる＝減衰を強めて速度制御寄りに。</p>
+    <div class="sec">入力</div>
+    <label class="ck">コントローラー:
+      <select id="s_input"><option value="gyro">ジャイロ（傾き）</option><option value="stick">スティック</option></select></label>
+    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button><button id="pReinit">ジャイロを起動し直す</button></div>
+    <div class="sec">傾きの対応</div>`;
+  for (const s of SPEC) h += sliderHtml(s);
+  h += `<label class="ck"><input type="checkbox" id="s_circle">斜めも同じ上限（円で制限）</label>
+    <p class="note">切ると Monkey Ball と同じく軸ごとに制限され、斜めが約1.4倍強くなる。</p>
+    <div class="sec">振動（Switch Pro 互換モード）</div>
+    <label class="ck"><input type="checkbox" id="s_rumble">振動する</label>
+    <p class="note">スタート・壁にぶつかった時・穴に落ちた時・ゴールで震える。強さではなくリズムと長さで区別する（強く当たるほど長く震える）。</p>
+    <div class="row" style="margin-top:6px"><button data-ev="start">スタート</button><button data-ev="wall">壁（軽く）</button><button data-ev="wallHard">壁（強く）</button><button data-ev="fall">穴</button><button data-ev="goal">ゴール</button></div>
+    ${SPEC_R.map(sliderHtml).join('')}
+    <label class="ck" style="margin-top:10px"><input type="checkbox" id="s_rumbleRoll">転がり・ジャンプ・着地でも震える</label>
+    <p class="note">振幅の強弱が出るコントローラー（純正プロコンなど）向け。入れると出来事の振動も振幅で表す細かい版になる。</p>
+    <div id="rollOpts">
+      <label class="ck" style="margin-top:6px">強弱のつけ方:
+        <select id="s_rumbleMode"><option value="both">両方（おすすめ）</option><option value="amp">振幅（純正プロコン向け）</option><option value="pulse">オンオフの間隔（互換機向け）</option></select></label>
+      <div class="row" style="margin-top:8px"><button id="pRumbleTest">振動テスト（左→右）</button></div>
+      <p class="note" style="margin-top:8px">強弱テスト（弱→強の5段階）</p>
+      <div class="row" style="margin-top:4px"><button data-rtest="amp">振幅</button><button data-rtest="pulse">オンオフ間隔</button><button data-rtest="low">低い帯域だけ</button><button data-rtest="high">高い帯域だけ</button></div>
+    </div>
+    <p class="note" id="rumbleState"></p>
+    <div class="sec">ジャンプ</div>
+    <label class="ck"><input type="checkbox" id="s_jump">コントローラーを上に振って跳ぶ</label>
+    ${SPEC_J.map(sliderHtml).join('')}
+    <p class="note">ボタン（A・B）、Space、クリックでも跳べる。</p>
+    <div class="sec">軸の向き（ジャイロの向きが合わないとき）</div>
+    <label class="ck"><input type="checkbox" id="s_invX">左右を反転</label>
+    <label class="ck"><input type="checkbox" id="s_invY">前後を反転</label>
+    <label class="ck"><input type="checkbox" id="s_swap">前後と左右を入れ替え</label>
+    <div class="sec">その他</div>
+    <label class="ck"><input type="checkbox" id="s_sound">音を出す</label>
+    <div class="row" style="margin-top:8px">${STAGES.map((s, i) => `<button data-stage="${i}">面${i + 1}</button>`).join('')}</div>
+    <div class="row" style="margin-top:12px"><button id="pReset">設定を初期値に戻す</button></div>`;
+  const p = $('#panel'); p.innerHTML = h;
+  syncPanel();
+  p.addEventListener('input', e => {
+    const id = e.target.id; if (!id.startsWith('s_')) return;
+    const k = id.slice(2), el = e.target;
+    S[k] = el.type === 'checkbox' ? el.checked : el.tagName === 'SELECT' ? el.value : +el.value;
+    if (k === 'sound') { sfx.unlock(); sfx.setOn(S.sound); }
+    if (k === 'rumble' && !S.rumble) haptics.silence();
+    saveSettings(); syncPanel();
+    if (k === 'input' && G.phase === 'ready') showOverlay();
+  });
+  p.addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.id === 'pClose') closePanel();
+    else if (t.id === 'pCalib') { if (!doCalib()) flash('コントローラー（ジャイロ）がつながっていません'); }
+    else if (t.id === 'pReinit') { if (!pad.connected) flash('コントローラーがつながっていません'); else pad.reinit().then(ok => { motion.reset(pad.proto); calib.C = null; flash(ok ? 'ジャイロを起動し直しました' : '起動し直せませんでした'); }); }
+    else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); syncPanel(); flash('初期値に戻しました'); }
+    else if (t.id === 'pRumbleTest') { if (!pad.canRumble) flash('振動できるコントローラーがつながっていません'); haptics.test(); }
+    else if (t.dataset.ev) { if (!pad.canRumble) flash('振動できるコントローラーがつながっていません'); haptics.preview(t.dataset.ev); }
+    else if (t.dataset.rtest) { if (!pad.canRumble) flash('振動できるコントローラーがつながっていません'); haptics.testStrength(t.dataset.rtest); }
+    else if (t.dataset.preset) { Object.assign(S, PRESETS[t.dataset.preset]); saveSettings(); syncPanel(); flash(t.textContent + ' にしました'); }
+    else if (t.dataset.stage) { closePanel(); gotoStage(+t.dataset.stage); }
+  });
+}
+function syncPanel() {
+  for (const s of ALL_SPEC) { const el = $('#s_' + s.k); if (!el) continue; el.value = S[s.k]; $('#o_' + s.k).textContent = s.fmt(S[s.k]); }
+  for (const k of ['circle', 'invX', 'invY', 'swap', 'sound', 'rumble', 'rumbleRoll', 'jump']) { const el = $('#s_' + k); if (el) el.checked = !!S[k]; }
+  const si = $('#s_input'); if (si) si.value = S.input;
+  const rm = $('#s_rumbleMode'); if (rm) rm.value = S.rumbleMode;
+  const ro = $('#rollOpts'); if (ro) ro.hidden = !S.rumbleRoll;
+}
+function openPanel() { pause(); $('#panel').classList.add('open'); document.body.classList.add('panel-open'); }
+function closePanel() { $('#panel').classList.remove('open'); document.body.classList.remove('panel-open'); }
+buildPanel();
+
+/* ---------- イベント ---------- */
+$('#btnSettings').onclick = () => { sfx.unlock(); $('#panel').classList.contains('open') ? closePanel() : openPanel(); };
+$('#btnConnect').onclick = async () => {
+  sfx.unlock();
+  try { await pad.request(); } catch (e) { console.warn(e); flash('接続できませんでした'); }
+};
+pad.on(t => {
+  if (t === 'rumble-off') { flash('振動の送信に失敗が続くので止めました'); logEv({ ev: 'rumble_error', name: pad.name, ok: pad.rOk }); return; }
+  if (t === 'connect') { motion.reset(pad.proto); calib.C = null; flash(`${pad.name} を接続しました`); }
+  else flash('コントローラーが切断されました');
+  if (G.phase === 'ready') showOverlay();
+  updateStatus();
+});
+// 振り上げ → ジャンプ（調整用に、しきい値に届かなかった振りも記録）
+motion.onFlick = dev.onFlick = v => { if (S.jump && G.phase === 'play') jump('flick', v); };
+motion.onNear = dev.onNear = v => { if (S.jump && G.phase === 'play') logEv({ ev: 'near', v: +v.toFixed(2), th: S.jumpTh }); };
+$('#gl').addEventListener('pointerdown', () => {
+  sfx.unlock();
+  if (G.phase === 'pause' || G.phase === 'select') return;
+  if (G.phase === 'ready' && !usingPad() && isTouch && hasOrient && !devLive() && window.isSecureContext) return;   // まずセンサーのボタンを押してもらう
+  act('a');
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); haptics.silence(); } });
+setInterval(() => {
+  const el = $('#rumbleState'); if (!el || !$('#panel').classList.contains('open')) return;
+  el.textContent = !pad.connected ? 'コントローラー未接続' : pad.proto !== 'switch' ? 'この接続モードでは振動に未対応（Switch Pro 互換モードで接続）'
+    : pad.rumbleOff ? '送信に失敗が続いたので止めました（この機種は振動レポートを受け付けないのかも）' : `送信 ${pad.rOk} 回、失敗 ${pad.rFail} 回`;
+}, 500);
+addEventListener('pointermove', e => {
+  mouse.nx = (e.clientX - innerWidth / 2) / (innerWidth * 0.36);
+  mouse.ny = (e.clientY - innerHeight / 2) / (innerHeight * 0.36);
+  mouse.seen = true;
+});
+addEventListener('keydown', e => {
+  sfx.unlock();
+  const inForm = e.target.closest && e.target.closest('input,select,button');
+  if (G.phase === 'select' && e.code.startsWith('Arrow') && !inForm) { e.preventDefault(); moveSel({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -gridCols(), ArrowDown: gridCols() }[e.code]); return; }
+  if (e.code.startsWith('Arrow') || ['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) { if (!inForm) { keysDown.add(e.code); e.preventDefault(); } return; }
+  if (e.repeat) return;
+  if ((e.code === 'Space' || e.code === 'Enter') && !inForm) { e.preventDefault(); act('a'); }
+  else if (e.code === 'Escape' || e.code === 'KeyP') { if ($('#panel').classList.contains('open')) closePanel(); else act('pause'); }
+  else if (e.code === 'KeyR') act('retry');
+  else if (e.code === 'KeyC') act('recal');
+  else if (e.code === 'KeyB') act('b');
+  else if (e.code === 'Comma') { $('#panel').classList.contains('open') ? closePanel() : openPanel(); }
+});
+addEventListener('keyup', e => keysDown.delete(e.code));
+addEventListener('blur', () => keysDown.clear());
+
+// コントローラーのボタン（押した瞬間だけ）
+const prevBtn = {};
+let selDir = 0;
+function pollPad() {
+  const b = pad.connected ? pad.btn : NOBTN;
+  if (G.phase === 'select' && pad.connected) {
+    const cols = gridCols(), d = b.sx > 0.6 ? 1 : b.sx < -0.6 ? -1 : b.sy > 0.6 ? -cols : b.sy < -0.6 ? cols : 0, now = performance.now();
+    if (d && (d !== selDir || now - selPrevT > 300)) { moveSel(d); selPrevT = now; }
+    selDir = d;
+  }
+  const map = { a: 'a', b: 'b', shoulder: 'recal', plus: 'pause', minus: 'retry' };
+  for (const k in map) { if (b[k] && !prevBtn[k]) act(map[k]); prevBtn[k] = b[k]; }
+}
+
+/* ---------- 記録（tools/serve.py の POST /log → logs/play.jsonl） ---------- */
+const canLog = ['localhost', '127.0.0.1'].includes(location.hostname);   // 記録はこの Mac のサーバー（serve.py）で動かしているときだけ
+function logEv(o) { if (G.noLog || !canLog) return; try { fetch('/log', { method: 'POST', body: JSON.stringify({ ts: Date.now(), ...o }) }).catch(() => {}); } catch {} }
+
+/* ---------- ループ ---------- */
+let acc = 0, lastNow = performance.now(), hitCool = 0;
+function tickLogic(dt) {
+  pollPad();
+  updateTarget();
+  acc += dt;
+  while (acc >= STEP) { physStep(STEP); acc -= STEP; }
+  animBall(dt);
+  spinBall(dt);
+  if (G.phase === 'play') G.time += dt;
+  G.jumpCool = Math.max(0, G.jumpCool - dt);
+  G.shake = Math.max(0, (G.shake || 0) - dt);
+  hitCool -= dt;
+  if (impactMax > 0.08 && hitCool <= 0) { sfx.hit(impactMax); haptics.impact(impactMax, impactNx); hitCool = 0.04; }
+  impactMax = 0;
+  if (G.landImpact > 0) { sfx.hit(G.landImpact * 0.8); haptics.land(G.landImpact); G.landImpact = 0; }
+  sfx.roll(Math.hypot(ball.vx, ball.vz), G.phase === 'play' && ball.mode === 'roll' && ball.h <= 0);
+  haptics.update(dt);
+}
+function frame(now) {
+  const dt = Math.min(0.1, (now - lastNow) / 1000); lastNow = now;
+  tickLogic(dt);
+  updateHud(); updateStatus(); drawMeter();
+  render(now);
+  requestAnimationFrame(frame);
+}
+
+openSelect();   // 起動したら面選びから
+pad.autoConnect().catch(() => {});
+requestAnimationFrame(frame);
+
+/* ---------- 検証用（コンソール） ----------
+   __tm.run(秒)            描画なしで早送り（ブラウザが隠れていても進む）
+   __tm.G.forceTarget = {x, z}   入力の代わりに目標の傾き（度）を与える
+   __tm.feedUp([ux,uy,uz], n)    本体座標の「上」方向を持つ偽の IMU サンプルを n 個流す */
+window.__tm = {
+  S, G, ball, tilt, target, handRaw, motion, calib, pad, STAGES, parseStage, gotoStage, previewStage, openSelect, act, shape,
+  haptics, encodeSide, AMP_TAB, jump, camera, resize, ballMesh, sfx, blob,
+  // 本体座標の「上」u を保ったまま、上下方向の加速度 lin[G] を n サンプルずつ流す: [[lin, n], ...]
+  feedLin(u, prof) {
+    const m = Math.hypot(...u), b = u.map(v => v / m), M = motion.M;
+    for (const [lin, n] of prof) {
+      const a = b.map(v => v * (1 + lin));
+      const s = [0, 1, 2].map(j => M[0][j] * a[0] + M[1][j] * a[1] + M[2][j] * a[2]);
+      for (let i = 0; i < n; i++) motion.onSample([0, 0, 0], s, 0.005);
+    }
+  },
+  run(sec, fn) { const n = Math.round(sec * 60); for (let i = 0; i < n; i++) { if (fn) fn(i / 60); tickLogic(1 / 60); } return { x: +ball.x.toFixed(4), z: +ball.z.toFixed(4), mode: ball.mode, phase: G.phase, falls: G.falls, time: +G.time.toFixed(2) }; },
+  feedUp(u, n = 400) {
+    const m = Math.hypot(...u), b = u.map(v => v / m), M = motion.M;
+    const s = [0, 1, 2].map(j => M[0][j] * b[0] + M[1][j] * b[1] + M[2][j] * b[2]); // センサー座標 = Mᵀ·本体
+    for (let i = 0; i < n; i++) motion.onSample([0, 0, 0], s, 0.005);
+  },
+};
+</script>
+</body>
+</html>
