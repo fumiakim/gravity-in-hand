@@ -119,6 +119,8 @@ const DEFAULTS = {
   circle: true,   // 斜めも同じ上限（円で制限）
   input: 'gyro',  // コントローラー接続時: gyro / stick
   invX: false, invY: false, swap: false, devRot: 0,
+  devFlat: true,   // iPhone・iPad: 盤を画面に固定し、傾けると見る角度（パース）だけが変わる
+  parallax: 1.0,   // そのときの視点の回り込みの倍率（1 = 目は部屋に止まったまま）
   sound: true,
   ver: 3,          // 設定の版（下の読み込み処理を参照）
   fling: 0.12,     // 激しく動かしたときの跳ね上げの強さ（盤面の加速度に掛ける。0 で跳ねない）。0.12: ゆっくり〜普通の操作では浮かず、一瞬で大きく振ると枠の外へ
@@ -1960,6 +1962,7 @@ function buildBoard(st) {
 }
 
 const camBase = new THREE.Vector3();
+const projBase = new THREE.Matrix4();   // 傾いていない盤を写す投影（fitCamera・setViewOffset の結果）
 // 盤全体（1.2 × 0.9）が描く領域に収まる距離を、斜め上（約53°）の固定方向に取る。
 // zoom > 1 で盤を大きく写す（遊んでいる間は 1.2 倍。画面の端で少し欠けてよい）
 const PLAY_ZOOM = 1.2;
@@ -1971,6 +1974,38 @@ function fitCamera(aspect, zoom = 1) {
   camera.lookAt(0, -0.02, 0.035);
   camera.updateProjectionMatrix();
   camBase.copy(camera.position);
+}
+// iPhone・iPad では本体（画面）そのものが傾くので、画面の中の盤は傾けずに見せる。
+// 盤の面（y=0）は傾いていないときと同じ所に写し、面から浮いた点（壁の上・玉）や沈んだ点（穴の中・下の階）だけを、
+// 「部屋に止まった目」から見た分だけずらす（盤の面をスクリーンにした窓越しの透視）。物理・光・場外の玉は今まで通り
+// 世界の座標で動くので、まわりの部屋と光は盤と逆向きに傾いて見える。
+const FLAT_TEST = /[?&]flat\b/.test(location.search);   // パソコンで確かめる用（マウスでも盤を固定して描く）
+const flatView = () => S.devFlat && (G.src === 'device' || FLAT_TEST);
+const FLAT_MIN_EL = 25 * D2R;   // 盤の面から見た目の高さの下限（これより寝かせると壁が伸びすぎる）
+const _cam0 = new THREE.Vector3(), _eyeL = new THREE.Vector3(), _eyeRot = new THREE.Euler(), _F = new THREE.Matrix4(), _Bi = new THREE.Matrix4();
+function setFlatView(cam0) {
+  // 傾いていない盤を cam0 から写したときの「盤の座標 → 画面」
+  camera.position.copy(cam0); camera.updateMatrixWorld();
+  _F.multiplyMatrices(projBase, camera.matrixWorldInverse);
+  // 盤の座標での目の位置: 盤の見た目の傾きの parallax 倍だけ逆に回す（1 なら世界の中で目は動かない）
+  const k = S.parallax, ax = tilt.x * D2R * S.visual * k, az = tilt.z * D2R * S.visual * k;
+  _eyeL.copy(cam0).applyEuler(_eyeRot.set(-ax, 0, -az, 'ZXY'));   // board.rotation（XZY）の逆回転
+  const d = _eyeL.length(), hMin = d * Math.sin(FLAT_MIN_EL);
+  if (_eyeL.y < hMin) { const r = Math.hypot(_eyeL.x, _eyeL.z) || 1e-9, rh = d * Math.cos(FLAT_MIN_EL); _eyeL.x *= rh / r; _eyeL.z *= rh / r; _eyeL.y = hMin; }
+  // x・z・平行移動の列は傾いていないときのまま（盤の面は動かない）。y の列だけを、目の位置が投影の中心になるように決める
+  const m = _F.elements;   // 列優先: m[列 * 4 + 行]
+  for (const r of [0, 1, 3]) m[4 + r] = -(m[r] * _eyeL.x + m[8 + r] * _eyeL.z + m[12 + r]) / _eyeL.y;
+  // 深さ: w（目からの奥行きに比例）から通常の透視と同じ式で作る（near〜far が −1〜1）
+  const n = camera.near, f = camera.far, A = (f + n) / (f - n);
+  for (let c = 0; c < 4; c++) m[c * 4 + 2] = A * m[c * 4 + 3];
+  m[14] -= 2 * f * n / (f - n);
+  // 世界の座標から: 盤の回転を戻してから上の写し方
+  board.updateMatrixWorld();
+  _F.multiply(_Bi.copy(board.matrixWorld).invert());
+  // カメラ（光の計算に使う）は目の位置に置く。向きは傾いていないときのまま
+  camera.position.copy(_eyeL).applyMatrix4(board.matrixWorld); camera.updateMatrixWorld();
+  camera.projectionMatrix.multiplyMatrices(_F, camera.matrixWorld);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
 }
 let viewKey = '';
 function resize() {
@@ -2000,9 +2035,6 @@ function render(now) {
   }
   if (ball.mode === 'crush') { const k = Math.min(1, ball.t / 0.12); ballMesh.quaternion.identity(); ballMesh.scale.set(1 + 0.6 * k, 1 - 0.75 * k, 1 + 0.6 * k); ballMesh.position.y -= 0.75 * k * BALL_R; }
   else if (ballMesh.scale.y !== 1) ballMesh.scale.set(1, 1, 1);
-  if (G.shake > 0) { const k = G.shake * 0.03; camera.position.set(camBase.x + (Math.random() - 0.5) * k, camBase.y + (Math.random() - 0.5) * k, camBase.z + (Math.random() - 0.5) * k); }
-  else if (G.shakeWas) camera.position.copy(camBase);
-  G.shakeWas = G.shake > 0;
   if (goalRing) goalRing.material.emissiveIntensity = 0.45 + 0.35 * Math.sin(now * 0.004);
   updateBlob();
   // 面選びの間は、画面の上（メニューより上）の領域だけに盤を小さく描く
@@ -2015,7 +2047,12 @@ function render(now) {
     viewKey = key; fitCamera(W / vh, zoom);
     // 上の領域（高さ vh）に盤が収まるように写し、その下（メニューの後ろ）も床が続くように描く範囲だけ下へ広げる
     if (vh < H) camera.setViewOffset(W, vh, 0, 0, W, H); else camera.clearViewOffset();
+    projBase.copy(camera.projectionMatrix);
   }
+  _cam0.copy(camBase);
+  if (G.shake > 0) { const k = G.shake * 0.03; _cam0.x += (Math.random() - 0.5) * k; _cam0.y += (Math.random() - 0.5) * k; _cam0.z += (Math.random() - 0.5) * k; }
+  if (flatView()) setFlatView(_cam0);
+  else { camera.position.copy(_cam0); camera.projectionMatrix.copy(projBase); camera.projectionMatrixInverse.copy(projBase).invert(); }
   renderer.render(scene, camera);
 }
 
@@ -2499,7 +2536,7 @@ const SPEC = [
   { k: 'fling', label: '激しく動かしたときの跳ね上げ', min: 0, max: 0.2, step: 0.005, fmt: v => v.toFixed(3), note: '盤を急に動かして止めると、玉が置いていかれて浮く。大きいほど浮きやすく、枠の外へ飛び出しやすい。0 で跳ねない。手で傾けるとき（ジャイロ・iPhone）だけ効く。' },
   { k: 'tau', label: '追従の遅れ τ', min: 0, max: 150, step: 5, fmt: v => v + ' ms', note: '盤が目標の角度に追いつくまでの遅れ。0 で即座、SMB ≈75、Neverball 50。' },
   { k: 'tighten', label: '中立の吸収', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '°', note: 'この角度より小さい手の傾きを弱める（手ブレで玉がじわじわ動くのを防ぐ）。' },
-  { k: 'visual', label: '見た目の傾き倍率', min: 0.3, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '画面上の盤の傾きだけを変える（物理は同じ）。SMB は 0.6。' },
+  { k: 'visual', label: '見た目の傾き倍率', min: 0.3, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '画面上の盤の傾きだけを変える（物理は同じ）。SMB は 0.6。iPhone・iPad で盤を画面に固定しているときは、まわりの部屋が傾く量と視点の動く量になる。' },
   { k: 'damp', label: 'ブレーキ（減衰 k）', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + ' /s', note: '大きいほど玉がすぐ止まる。0.6 ＝ SMB 相当（慣性が残る）、2〜3 で「傾けた分だけ進む」感じ。' },
   { k: 'grav', label: '重力（転がる速さ）', min: 0.4, max: 2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '' },
   { k: 'wallFric', label: '壁の摩擦', min: 0, max: 0.5, step: 0.01, fmt: v => v.toFixed(2), note: '0 で壁に沿ってつるつる滑る。大きいほどぶつかったときに勢いが落ちる。' },
@@ -2512,7 +2549,10 @@ const SPEC_J = [
   { k: 'jumpTh', label: '振り上げのしきい値', min: 0.2, max: 1.5, step: 0.05, fmt: v => v.toFixed(2) + ' m/s', note: '小さいほど軽く振るだけで跳ぶ。左下の縦棒（上へ振った速さ）が黄色い線を超えると跳ぶ。傾けただけで跳ぶなら大きく。' },
   { k: 'jumpH', label: '跳ぶ高さ', min: 0.5, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '強く振るほど少し高く跳ぶ。壁は越えられない高さに抑えている。' },
 ];
-const ALL_SPEC = [...SPEC, ...SPEC_R, ...SPEC_J];
+const SPEC_V = [
+  { k: 'parallax', label: '奥行きの変化', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '×', note: '傾けたときに視点が回り込む量。1 で「目は部屋に止まり、盤だけが手の中で傾く」見え方。大きいほど壁の上や玉が大きくずれ、穴の奥や下の階をのぞける。0 で変わらない。' },
+];
+const ALL_SPEC = [...SPEC, ...SPEC_R, ...SPEC_J, ...SPEC_V];
 const sliderHtml = s => `<label class="sl"><span>${s.label}</span><output id="o_${s.k}"></output>
     <input type="range" id="s_${s.k}" min="${s.min}" max="${s.max}" step="${s.step}"></label>${s.note ? `<p class="note">${s.note}</p>` : ''}`;
 const PRESETS = {
@@ -2558,6 +2598,10 @@ function buildPanel() {
     <label class="ck"><input type="checkbox" id="s_swap">前後と左右を入れ替え</label>
     <div class="row" style="margin-top:8px"><button id="pDevRot">iPhone・iPad の傾きの向きを 90° 回す</button></div>
     <p class="note" id="devOrient"></p>
+    <div class="sec">iPhone・iPad の見え方</div>
+    <label class="ck"><input type="checkbox" id="s_devFlat">盤を画面に固定する（傾けると見る角度だけが変わる）</label>
+    <p class="note">本体そのものが傾くので、画面の中の盤は傾けず、窓越しにのぞくように見る角度（パース）だけを変える。切ると Mac と同じく盤が傾いて見える。</p>
+    ${SPEC_V.map(sliderHtml).join('')}
     <div class="sec">その他</div>
     <label class="ck"><input type="checkbox" id="s_sound">音を出す</label>
     <div class="row" style="margin-top:8px">${STAGES.map((s, i) => `<button data-stage="${i}">面${i + 1}</button>`).join('')}</div>
@@ -2593,7 +2637,7 @@ function buildPanel() {
 }
 function syncPanel() {
   for (const s of ALL_SPEC) { const el = $('#s_' + s.k); if (!el) continue; el.value = S[s.k]; $('#o_' + s.k).textContent = s.fmt(S[s.k]); }
-  for (const k of ['circle', 'invX', 'invY', 'swap', 'sound', 'rumble', 'rumbleRoll', 'jump']) { const el = $('#s_' + k); if (el) el.checked = !!S[k]; }
+  for (const k of ['circle', 'invX', 'invY', 'swap', 'sound', 'rumble', 'rumbleRoll', 'jump', 'devFlat']) { const el = $('#s_' + k); if (el) el.checked = !!S[k]; }
   const si = $('#s_input'); if (si) si.value = S.input;
   const rm = $('#s_rumbleMode'); if (rm) rm.value = S.rumbleMode;
   const ro = $('#rollOpts'); if (ro) ro.hidden = !S.rumbleRoll;
