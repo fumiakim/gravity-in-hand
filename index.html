@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Gravity in Hand</title>
-<meta name="description" content="Gravity in Hand — 手の中で重力を回す、木の盤の玉転がし。Switch Pro コントローラーのジャイロ、または iPhone の傾きで遊べます。">
+<meta name="description" content="Gravity in Hand — 手の中で重力を回す、木の盤の玉転がし。Switch Pro コントローラーのジャイロ、または iPhone・iPad の傾きで遊べます。">
 <style>
 :root{--fg:#f3efe6;--dim:#b9b2a3;--bg:#141821;--panel:rgba(20,23,31,.93);--line:#353d50;--acc:#f2c14e;--ok:#7bd88f;--ng:#ff8a7a}
 *{box-sizing:border-box}
@@ -118,7 +118,7 @@ const DEFAULTS = {
   grav: 1.0,      // 重力の倍率（転がる速さ）
   circle: true,   // 斜めも同じ上限（円で制限）
   input: 'gyro',  // コントローラー接続時: gyro / stick
-  invX: false, invY: false, swap: false,
+  invX: false, invY: false, swap: false, devRot: 0,
   sound: true,
   ver: 3,          // 設定の版（下の読み込み処理を参照）
   fling: 0.12,     // 激しく動かしたときの跳ね上げの強さ（盤面の加速度に掛ける。0 で跳ねない）。0.12: ゆっくり〜普通の操作では浮かず、一瞬で大きく振ると枠の外へ
@@ -901,20 +901,41 @@ const calib = { C: null };
    ===================================================================== */
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 const hasOrient = typeof DeviceOrientationEvent !== 'undefined';
-const dev = { on: false, asked: false, denied: false, up: [0, 0, 1], upDev: [0, 0, 1], lastT: 0, cnt: 0, rate: 0, HN: 32, hist: [], sign: 0 };
-const screenAngle = () => {
-  const a = screen.orientation && typeof screen.orientation.angle === 'number' ? screen.orientation.angle : (window.orientation || 0);
+// hist は本体の座標の「上」（画面の向きを決め直しても使えるように）
+const dev = { on: false, asked: false, denied: false, up: [0, 0, 1], upDev: [0, 0, 1], lastT: 0, cnt: 0, rate: 0, HN: 32, hist: [], sign: 0, angle: null, angAuto: 0, angHow: '' };
+const isIOS = !!(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') || /[?&]ios\b/.test(location.search);   // ?ios: パソコンで iPhone・iPad の扱いを確かめる
+// ブラウザが知らせる画面の回転角（本体の縦持ちから）
+function reportedAngle() {
+  const so = screen.orientation, a = so && typeof so.angle === 'number' ? so.angle : typeof window.orientation === 'number' ? window.orientation : 0;
   return ((a % 360) + 360) % 360;
-};
+}
+// 本体の座標 → 画面の座標（画面の右・画面の上・手前）。deg = 画面の回転角
+const rotUp = (u, deg) => { const th = deg * D2R, c = Math.cos(th), sn = Math.sin(th); return [u[0] * c - u[1] * sn, u[0] * sn + u[1] * c, u[2]]; };
+// 画面の向きを決める。iPad の Safari（パソコン用サイトとして表示）は横持ちでも 0 を返すことがあり、
+// そのままだと前後と左右が入れ替わる。iPhone・iPad では、画面の縦横で「縦持ち／横持ち」を決め、
+// どちら向きかは持ったときの重力（画面の上辺が持ち上がっている側）で決める。傾きが小さいときは知らされた角度、
+// それも縦横と合わなければ 90°。設定の「90° 回す」をさらに足す
+function detectScreenAngle() {
+  const rep = reportedAngle();
+  let a = rep, how = 'ブラウザの値';
+  if (isIOS) {
+    const cands = innerWidth > innerHeight ? [90, 270] : [0, 180], u = devAvgUpDev();
+    const y = u ? cands.map(c => rotUp(u, c)[1]) : null;   // その向きなら画面の上辺がどれだけ持ち上がっているか
+    if (y && Math.max(y[0], y[1]) > 0.17) { a = y[0] >= y[1] ? cands[0] : cands[1]; how = '持ち方'; }
+    else if (!cands.includes(rep)) { a = cands[0]; how = '画面の縦横'; }
+  }
+  dev.angAuto = a; dev.angHow = how;
+  dev.angle = (a + (S.devRot || 0)) % 360;
+}
 function onOrient(e) {
   if (e.beta == null || e.gamma == null) return;
   const b = e.beta * D2R, g = e.gamma * D2R;
   // 地面の上向き（0,0,1）を本体の座標で表す: R = Rz(α)Rx(β)Ry(γ) の 3 行目
   const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);
   dev.upDev = [ux, uy, uz];
-  const th = screenAngle() * D2R, c = Math.cos(th), sn = Math.sin(th);
-  dev.up = [ux * c - uy * sn, ux * sn + uy * c, uz];   // 画面の右・画面の上・手前
-  dev.hist.push(dev.up.slice()); if (dev.hist.length > dev.HN) dev.hist.shift();
+  dev.hist.push(dev.upDev); if (dev.hist.length > dev.HN) dev.hist.shift();
+  if (dev.angle == null) detectScreenAngle();   // 最初の値で仮に決める（プレイ開始の水平合わせで決め直す）
+  dev.up = rotUp(dev.upDev, dev.angle);   // 画面の右・画面の上・手前
   dev.lastT = performance.now(); dev.cnt++; dev.on = true;
 }
 function onMotionEv(e) {
@@ -931,18 +952,19 @@ function onMotionEv(e) {
   const dt = clamp(iv > 1 ? iv / 1000 : iv, 0.004, 0.05);      // iOS は ms、古い仕様は s
   flickUpdate(dev, lin, dt);
 }
-function devAvgUp() {
+function devAvgUpDev() {   // 直近の「上」の平均（本体の座標）
   if (!dev.hist.length) return null;
   let x = 0, y = 0, z = 0;
   for (const u of dev.hist.slice(-24)) { x += u[0]; y += u[1]; z += u[2]; }
   const m = Math.hypot(x, y, z) || 1;
   return [x / m, y / m, z / m];
 }
+function devAvgUp() { const u = devAvgUpDev(); return u && rotUp(u, dev.angle == null ? 0 : dev.angle); }   // 画面の座標
 const devLive = () => dev.on && performance.now() - dev.lastT < 600;
 // 許可を求めてセンサーを使い始める（ボタンを押したときに呼ぶ）
 function enableDeviceSensors() {
   sfx.unlock();
-  if (!window.isSecureContext) { flash('iPhone では https のページで開く必要があります'); dev.denied = true; showOverlay(); return; }
+  if (!window.isSecureContext) { flash('iPhone・iPad では https のページで開く必要があります'); dev.denied = true; showOverlay(); return; }
   // 先に受け取る準備をしておく（許可が下りると、そのまま値が届き始める）
   if (!dev.listening) { addEventListener('deviceorientation', onOrient); addEventListener('devicemotion', onMotionEv); dev.listening = true; }
   const ok = () => { dev.asked = true; dev.denied = false; showOverlay(); updateStatus(); };
@@ -1039,7 +1061,7 @@ function updateTarget() {
 function doCalib(quiet = false) {
   let u = null;
   if (pad.connected && motion.ready) u = motion.avgUp(80);   // 直近 約0.4 秒の平均
-  else if (devLive()) u = devAvgUp();
+  else if (devLive()) { detectScreenAngle(); u = devAvgUp(); }
   if (!u) return false;
   calib.C = rotToZ(u);
   if (!quiet) flash('今の持ち方を「水平」にしました');
@@ -1938,7 +1960,11 @@ function resize() {
   viewKey = '';   // 次に描くときにカメラを合わせ直す
   fitCamera(innerWidth / innerHeight);
 }
-addEventListener('resize', () => { resize(); if (G.phase === 'ready') showOverlay(); });
+addEventListener('resize', () => {
+  resize();
+  if (devLive()) { detectScreenAngle(); if (G.phase === 'play' || G.phase === 'pause') doCalib(true); syncPanel(); }   // 本体を回した: 向きと水平を合わせ直す
+  if (G.phase === 'ready') showOverlay();
+});
 resize();
 
 function render(now) {
@@ -2354,6 +2380,7 @@ function showOverlay() {
       else if (!window.isSecureContext) h += `<p>傾きセンサーは <b>https</b> のページでしか使えません。</p>`;
       else h += `<p>本体を傾けて遊びます。まず下のボタンで<b>傾きセンサー</b>を使えるようにしてください。</p>${dev.denied ? '<p>許可されませんでした。Safari を開き直すか、設定アプリ → Safari →「モーションと画面の向きのアクセス」を確認してください。</p>' : ''}`;
       if (innerHeight > innerWidth) h += `<p>横向きにすると盤が大きく見えます。</p>`;
+      h += `<p>コントロールセンターで<b>画面の回転をロック</b>しておくと、大きく傾けても画面が回りません。</p>`;
     }
     else h += `<p><b>マウスの方向へ</b>盤が傾きます（画面の中央が水平）。<br>コントローラーは右上の「接続」から。</p>`;
     if (b != null) h += `<p>ベスト ${fmtT(b)} 秒</p>`;
@@ -2407,7 +2434,7 @@ let lastStatus = '';
 function updateStatus() {
   let s;
   if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && !calib.C ? '（水平未設定）' : ''}`;
-  else if (G.src === 'device') s = `<b>本体の傾き</b> ${dev.rate}/秒${!calib.C ? '（水平未設定）' : ''}`;
+  else if (G.src === 'device') s = `<b>本体の傾き</b> ${dev.rate}/秒｜画面の向き ${dev.angle}°${!calib.C ? '（水平未設定）' : ''}`;
   else if (isTouch && hasOrient) s = dev.denied ? '傾きセンサーが使えません' : '傾きセンサー未使用';
   else if (!pad.supported) s = 'WebHID 非対応のブラウザ（Mac の Chrome / Edge で開く）｜<b>マウス</b>で操作';
   else s = G.src === 'keys' ? '<b>矢印キー</b>で操作' : '<b>マウス</b>で操作（中央が水平）';
@@ -2511,6 +2538,8 @@ function buildPanel() {
     <label class="ck"><input type="checkbox" id="s_invX">左右を反転</label>
     <label class="ck"><input type="checkbox" id="s_invY">前後を反転</label>
     <label class="ck"><input type="checkbox" id="s_swap">前後と左右を入れ替え</label>
+    <div class="row" style="margin-top:8px"><button id="pDevRot">iPhone・iPad の傾きの向きを 90° 回す</button></div>
+    <p class="note" id="devOrient"></p>
     <div class="sec">その他</div>
     <label class="ck"><input type="checkbox" id="s_sound">音を出す</label>
     <div class="row" style="margin-top:8px">${STAGES.map((s, i) => `<button data-stage="${i}">面${i + 1}</button>`).join('')}</div>
@@ -2531,7 +2560,12 @@ function buildPanel() {
     if (t.id === 'pClose') closePanel();
     else if (t.id === 'pCalib') { if (!doCalib()) flash('コントローラー（ジャイロ）がつながっていません'); }
     else if (t.id === 'pReinit') { if (!pad.connected) flash('コントローラーがつながっていません'); else pad.reinit().then(ok => { motion.reset(pad.proto); calib.C = null; flash(ok ? 'ジャイロを起動し直しました' : '起動し直せませんでした'); }); }
-    else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); syncPanel(); flash('初期値に戻しました'); }
+    else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); if (devLive()) { detectScreenAngle(); doCalib(true); } syncPanel(); flash('初期値に戻しました'); }
+    else if (t.id === 'pDevRot') {
+      S.devRot = ((S.devRot || 0) + 90) % 360; saveSettings();
+      if (devLive()) { detectScreenAngle(); doCalib(true); }
+      syncPanel(); flash(`傾きの向きを ${S.devRot}° 回しました`);
+    }
     else if (t.id === 'pRumbleTest') { if (!pad.canRumble) flash('振動できるコントローラーがつながっていません'); haptics.test(); }
     else if (t.dataset.ev) { if (!pad.canRumble) flash('振動できるコントローラーがつながっていません'); haptics.preview(t.dataset.ev); }
     else if (t.dataset.rtest) { if (!pad.canRumble) flash('振動できるコントローラーがつながっていません'); haptics.testStrength(t.dataset.rtest); }
@@ -2545,8 +2579,11 @@ function syncPanel() {
   const si = $('#s_input'); if (si) si.value = S.input;
   const rm = $('#s_rumbleMode'); if (rm) rm.value = S.rumbleMode;
   const ro = $('#rollOpts'); if (ro) ro.hidden = !S.rumbleRoll;
+  const dvo = $('#devOrient');
+  if (dvo) dvo.textContent = devLive() ? `画面の向き ${dev.angAuto}°（${dev.angHow}で判定）＋ 回した分 ${S.devRot || 0}° ＝ ${dev.angle}°。前後と左右が入れ替わる・逆になるときは、このボタンで合わせる。`
+    : `iPhone・iPad の傾きセンサーで遊ぶとき、前後と左右が入れ替わる・逆になる場合に使う（いまは ${S.devRot || 0}° 回している）。`;
 }
-function openPanel() { pause(); $('#panel').classList.add('open'); document.body.classList.add('panel-open'); }
+function openPanel() { pause(); syncPanel(); $('#panel').classList.add('open'); document.body.classList.add('panel-open'); }
 function closePanel() { $('#panel').classList.remove('open'); document.body.classList.remove('panel-open'); }
 buildPanel();
 
@@ -2653,7 +2690,7 @@ requestAnimationFrame(frame);
    __tm.G.forceTarget = {x, z}   入力の代わりに目標の傾き（度）を与える
    __tm.feedUp([ux,uy,uz], n)    本体座標の「上」方向を持つ偽の IMU サンプルを n 個流す */
 window.__tm = {
-  S, G, ball, tilt, target, handRaw, motion, calib, pad, STAGES, parseStage, gotoStage, previewStage, openSelect, act, shape,
+  S, G, ball, tilt, target, handRaw, motion, calib, pad, dev, STAGES, parseStage, gotoStage, previewStage, openSelect, act, shape,
   haptics, encodeSide, AMP_TAB, jump, camera, resize, ballMesh, sfx, blob,
   // 本体座標の「上」u を保ったまま、上下方向の加速度 lin[G] を n サンプルずつ流す: [[lin, n], ...]
   feedLin(u, prof) {
