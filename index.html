@@ -915,8 +915,14 @@ const rotUp = (u, deg) => { const th = deg * D2R, c = Math.cos(th), sn = Math.si
 // そのままだと前後と左右が入れ替わる。iPhone・iPad では、画面の縦横で「縦持ち／横持ち」を決め、
 // どちら向きかは持ったときの重力（画面の上辺が持ち上がっている側）で決める。
 // 「水平に持って開始」では傾きが小さく決められないので、その前に画面を見ながら持っていたとき（プレイ中以外で
-// 上辺が 20° 以上持ち上がっていたとき）の向きを覚えておいて使う。それもなければ知らされた角度、
+// 上辺が 20° 以上持ち上がっていたとき）の向きを覚えておいて使う。
+// それもなければ「ブラウザの値 → 実際の向き」の対応（持ち方ではっきり決まったときに端末ごとに覚えて残す）を使う。
+// まだ覚えていなければブラウザの値。ただし iOS の Safari の screen.orientation.angle は横持ちで符号が逆
+// （iPad で平らに置いて始めると前後・左右が逆になった。WebKit の不具合報告もある）なので 180° 直す。
 // それも縦横と合わなければ 90°。設定の「90° 回す」をさらに足す
+const angLearn = load('tiltmaze.angLearn', {});   // { 'L90': 270, ... }（L/P = 横長/縦長の画面 ＋ ブラウザの値）
+const angKey = rep => (innerWidth > innerHeight ? 'L' : 'P') + rep;
+function learnAngle(rep, a) { const k = angKey(rep); if (angLearn[k] !== a) { angLearn[k] = a; save('tiltmaze.angLearn', angLearn); } }
 const screenCands = () => (innerWidth > innerHeight ? [90, 270] : [0, 180]);
 // 2つの候補のうち、画面の上辺が持ち上がっている方と、その持ち上がり（sin）
 function raisedEdge(u, cands) { const y0 = rotUp(u, cands[0])[1], y1 = rotUp(u, cands[1])[1]; return y0 >= y1 ? [cands[0], y0] : [cands[1], y1]; }
@@ -925,9 +931,12 @@ function detectScreenAngle() {
   let a = rep, how = 'ブラウザの値';
   if (isIOS) {
     const cands = screenCands(), u = devAvgUpDev(), r = u && raisedEdge(u, cands);
-    if (r && r[1] > 0.17) { a = r[0]; how = '持ち方'; }                                              // 10° 以上持ち上がっている
+    const learned = angLearn[angKey(rep)];
+    if (r && r[1] > 0.17) { a = r[0]; how = '持ち方'; learnAngle(rep, a); }                         // 10° 以上持ち上がっている
     else if (dev.memAng != null && cands.includes(dev.memAng)) { a = dev.memAng; how = '開始前の持ち方'; }   // 水平に持っている → 覚えた向き
-    else if (!cands.includes(rep)) { a = cands[0]; how = '画面の縦横'; }
+    else if (cands.includes(learned)) { a = learned; how = '前に覚えた対応'; }                       // この端末で前に覚えた「ブラウザの値 → 向き」
+    else if (cands.includes(rep)) { a = (360 - rep) % 360; how = 'ブラウザの値（iOS の符号を直して）'; }
+    else { a = cands[0]; how = '画面の縦横'; }
   }
   dev.angAuto = a; dev.angHow = how;
   dev.angle = (a + (S.devRot || 0)) % 360;
@@ -941,7 +950,7 @@ function onOrient(e) {
   dev.hist.push(dev.upDev); if (dev.hist.length > dev.HN) dev.hist.shift();
   if (G.phase !== 'play') {   // 画面を見ながら持っている間に、上辺がはっきり持ち上がっている向きを覚える（プレイ中は盤を傾けるので見ない）
     const r = raisedEdge(dev.upDev, screenCands());
-    if (r[1] > 0.34) dev.memAng = r[0];
+    if (r[1] > 0.34) { dev.memAng = r[0]; learnAngle(reportedAngle(), r[0]); }
   }
   if (dev.angle == null) detectScreenAngle();   // 最初の値で仮に決める（プレイ開始の水平合わせで決め直す）
   dev.up = rotUp(dev.upDev, dev.angle);   // 画面の右・画面の上・手前
