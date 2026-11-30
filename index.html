@@ -902,7 +902,7 @@ const calib = { C: null };
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 const hasOrient = typeof DeviceOrientationEvent !== 'undefined';
 // hist は本体の座標の「上」（画面の向きを決め直しても使えるように）
-const dev = { on: false, asked: false, denied: false, up: [0, 0, 1], upDev: [0, 0, 1], lastT: 0, cnt: 0, rate: 0, HN: 32, hist: [], sign: 0, angle: null, angAuto: 0, angHow: '' };
+const dev = { on: false, asked: false, denied: false, up: [0, 0, 1], upDev: [0, 0, 1], lastT: 0, cnt: 0, rate: 0, HN: 32, hist: [], sign: 0, angle: null, angAuto: 0, angHow: '', memAng: null };
 const isIOS = !!(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') || /[?&]ios\b/.test(location.search);   // ?ios: パソコンで iPhone・iPad の扱いを確かめる
 // ブラウザが知らせる画面の回転角（本体の縦持ちから）
 function reportedAngle() {
@@ -913,15 +913,20 @@ function reportedAngle() {
 const rotUp = (u, deg) => { const th = deg * D2R, c = Math.cos(th), sn = Math.sin(th); return [u[0] * c - u[1] * sn, u[0] * sn + u[1] * c, u[2]]; };
 // 画面の向きを決める。iPad の Safari（パソコン用サイトとして表示）は横持ちでも 0 を返すことがあり、
 // そのままだと前後と左右が入れ替わる。iPhone・iPad では、画面の縦横で「縦持ち／横持ち」を決め、
-// どちら向きかは持ったときの重力（画面の上辺が持ち上がっている側）で決める。傾きが小さいときは知らされた角度、
+// どちら向きかは持ったときの重力（画面の上辺が持ち上がっている側）で決める。
+// 「水平に持って開始」では傾きが小さく決められないので、その前に画面を見ながら持っていたとき（プレイ中以外で
+// 上辺が 20° 以上持ち上がっていたとき）の向きを覚えておいて使う。それもなければ知らされた角度、
 // それも縦横と合わなければ 90°。設定の「90° 回す」をさらに足す
+const screenCands = () => (innerWidth > innerHeight ? [90, 270] : [0, 180]);
+// 2つの候補のうち、画面の上辺が持ち上がっている方と、その持ち上がり（sin）
+function raisedEdge(u, cands) { const y0 = rotUp(u, cands[0])[1], y1 = rotUp(u, cands[1])[1]; return y0 >= y1 ? [cands[0], y0] : [cands[1], y1]; }
 function detectScreenAngle() {
   const rep = reportedAngle();
   let a = rep, how = 'ブラウザの値';
   if (isIOS) {
-    const cands = innerWidth > innerHeight ? [90, 270] : [0, 180], u = devAvgUpDev();
-    const y = u ? cands.map(c => rotUp(u, c)[1]) : null;   // その向きなら画面の上辺がどれだけ持ち上がっているか
-    if (y && Math.max(y[0], y[1]) > 0.17) { a = y[0] >= y[1] ? cands[0] : cands[1]; how = '持ち方'; }
+    const cands = screenCands(), u = devAvgUpDev(), r = u && raisedEdge(u, cands);
+    if (r && r[1] > 0.17) { a = r[0]; how = '持ち方'; }                                              // 10° 以上持ち上がっている
+    else if (dev.memAng != null && cands.includes(dev.memAng)) { a = dev.memAng; how = '開始前の持ち方'; }   // 水平に持っている → 覚えた向き
     else if (!cands.includes(rep)) { a = cands[0]; how = '画面の縦横'; }
   }
   dev.angAuto = a; dev.angHow = how;
@@ -934,6 +939,10 @@ function onOrient(e) {
   const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);
   dev.upDev = [ux, uy, uz];
   dev.hist.push(dev.upDev); if (dev.hist.length > dev.HN) dev.hist.shift();
+  if (G.phase !== 'play') {   // 画面を見ながら持っている間に、上辺がはっきり持ち上がっている向きを覚える（プレイ中は盤を傾けるので見ない）
+    const r = raisedEdge(dev.upDev, screenCands());
+    if (r[1] > 0.34) dev.memAng = r[0];
+  }
   if (dev.angle == null) detectScreenAngle();   // 最初の値で仮に決める（プレイ開始の水平合わせで決め直す）
   dev.up = rotUp(dev.upDev, dev.angle);   // 画面の右・画面の上・手前
   dev.lastT = performance.now(); dev.cnt++; dev.on = true;
