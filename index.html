@@ -121,6 +121,7 @@ const DEFAULTS = {
   invX: false, invY: false, swap: false, devRot: 0,
   devFlat: true,   // iPhone・iPad: 盤を画面に固定し、傾けると見る角度（パース）だけが変わる
   parallax: 1.0,   // そのときの視点の回り込みの倍率（1 = 目は部屋に止まったまま）
+  devTop: true,    // iPhone・iPad: 傾けていないときは真上から見る（切ると Mac と同じ斜め上から）
   sound: true,
   ver: 3,          // 設定の版（下の読み込み処理を参照）
   fling: 0.12,     // 激しく動かしたときの跳ね上げの強さ（盤面の加速度に掛ける。0 で跳ねない）。0.12: ゆっくり〜普通の操作では浮かず、一瞬で大きく振ると枠の外へ
@@ -1965,13 +1966,23 @@ const camBase = new THREE.Vector3();
 const projBase = new THREE.Matrix4();   // 傾いていない盤を写す投影（fitCamera・setViewOffset の結果）
 // 盤全体（1.2 × 0.9）が描く領域に収まる距離を、斜め上（約53°）の固定方向に取る。
 // zoom > 1 で盤を大きく写す（遊んでいる間は 1.2 倍。画面の端で少し欠けてよい）
+// top: 真上から見下ろす（iPhone・iPad の傾きで遊ぶとき）。手前が縮まないぶん盤が大きく写るので、
+// zoom は使わず外枠まで全部入れる（端を欠くと、外周の通路が見えなくなる）
 const PLAY_ZOOM = 1.2;
-function fitCamera(aspect, zoom = 1) {
+function fitCamera(aspect, zoom = 1, top = false) {
   camera.aspect = aspect;
   const vt = Math.tan(camera.fov / 2 * D2R), ht = vt * aspect;
-  const d = Math.max(0.86 / ht, 0.62 / vt, 1.3) / zoom;
-  camera.position.set(0, 0.8, 0.6).normalize().multiplyScalar(d);
-  camera.lookAt(0, -0.02, 0.035);
+  if (top) {
+    const d = Math.max(0.61 / ht, 0.46 / vt) + WALL_H;   // 外枠の上面が描く領域にちょうど収まる高さ
+    camera.up.set(0, 0, -1);   // 画面の上 = 盤の奥
+    camera.position.set(0, d, 0);
+    camera.lookAt(0, 0, 0);
+  } else {
+    const d = Math.max(0.86 / ht, 0.62 / vt, 1.3) / zoom;
+    camera.up.set(0, 1, 0);
+    camera.position.set(0, 0.8, 0.6).normalize().multiplyScalar(d);
+    camera.lookAt(0, -0.02, 0.035);
+  }
   camera.updateProjectionMatrix();
   camBase.copy(camera.position);
 }
@@ -1981,6 +1992,7 @@ function fitCamera(aspect, zoom = 1) {
 // 世界の座標で動くので、まわりの部屋と光は盤と逆向きに傾いて見える。
 const FLAT_TEST = /[?&]flat\b/.test(location.search);   // パソコンで確かめる用（マウスでも盤を固定して描く）
 const flatView = () => S.devFlat && (G.src === 'device' || FLAT_TEST);
+const topView = () => S.devTop && (G.src === 'device' || FLAT_TEST);
 const FLAT_MIN_EL = 25 * D2R;   // 盤の面から見た目の高さの下限（これより寝かせると壁が伸びすぎる）
 const _cam0 = new THREE.Vector3(), _eyeL = new THREE.Vector3(), _eyeRot = new THREE.Euler(), _F = new THREE.Matrix4(), _Bi = new THREE.Matrix4();
 function setFlatView(cam0) {
@@ -2042,9 +2054,10 @@ function render(now) {
   let vh = H;
   if (G.phase === 'select') { const ov = $('#overlay'); if (!ov.hidden) vh = clamp(Math.floor(ov.getBoundingClientRect().top) - 6, 120, H); }
   const zoom = G.phase === 'select' ? 1 : PLAY_ZOOM;   // 面選びでは盤全体を見せる
-  const key = W + 'x' + H + ':' + vh + ':' + zoom;
+  const top = topView();
+  const key = W + 'x' + H + ':' + vh + ':' + zoom + ':' + top;
   if (key !== viewKey) {
-    viewKey = key; fitCamera(W / vh, zoom);
+    viewKey = key; fitCamera(W / vh, zoom, top);
     // 上の領域（高さ vh）に盤が収まるように写し、その下（メニューの後ろ）も床が続くように描く範囲だけ下へ広げる
     if (vh < H) camera.setViewOffset(W, vh, 0, 0, W, H); else camera.clearViewOffset();
     projBase.copy(camera.projectionMatrix);
@@ -2599,7 +2612,9 @@ function buildPanel() {
     <div class="row" style="margin-top:8px"><button id="pDevRot">iPhone・iPad の傾きの向きを 90° 回す</button></div>
     <p class="note" id="devOrient"></p>
     <div class="sec">iPhone・iPad の見え方</div>
-    <label class="ck"><input type="checkbox" id="s_devFlat">盤を画面に固定する（傾けると見る角度だけが変わる）</label>
+    <label class="ck"><input type="checkbox" id="s_devTop">傾けていないときは真上から見る</label>
+    <p class="note">切ると Mac と同じく斜め上から見る。</p>
+    <label class="ck" style="margin-top:8px"><input type="checkbox" id="s_devFlat">盤を画面に固定する（傾けると見る角度だけが変わる）</label>
     <p class="note">本体そのものが傾くので、画面の中の盤は傾けず、窓越しにのぞくように見る角度（パース）だけを変える。切ると Mac と同じく盤が傾いて見える。</p>
     ${SPEC_V.map(sliderHtml).join('')}
     <div class="sec">その他</div>
@@ -2637,7 +2652,7 @@ function buildPanel() {
 }
 function syncPanel() {
   for (const s of ALL_SPEC) { const el = $('#s_' + s.k); if (!el) continue; el.value = S[s.k]; $('#o_' + s.k).textContent = s.fmt(S[s.k]); }
-  for (const k of ['circle', 'invX', 'invY', 'swap', 'sound', 'rumble', 'rumbleRoll', 'jump', 'devFlat']) { const el = $('#s_' + k); if (el) el.checked = !!S[k]; }
+  for (const k of ['circle', 'invX', 'invY', 'swap', 'sound', 'rumble', 'rumbleRoll', 'jump', 'devFlat', 'devTop']) { const el = $('#s_' + k); if (el) el.checked = !!S[k]; }
   const si = $('#s_input'); if (si) si.value = S.input;
   const rm = $('#s_rumbleMode'); if (rm) rm.value = S.rumbleMode;
   const ro = $('#rollOpts'); if (ro) ro.hidden = !S.rumbleRoll;
