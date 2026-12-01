@@ -48,6 +48,7 @@ kbd{display:inline-block;min-width:1.4em;border:1px solid #566;border-bottom-wid
 #meter{position:fixed;left:12px;bottom:12px;width:160px;height:160px;pointer-events:none}
 @media (max-height:500px){#meter{width:104px;height:104px;left:6px;bottom:6px}.hud .time{font-size:22px}#overlay{padding:12px 18px}#overlay p{margin:4px 0;font-size:13px}}
 #toast{position:fixed;left:50%;top:16%;transform:translateX(-50%);background:rgba(0,0,0,.7);padding:8px 18px;border-radius:20px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none;white-space:nowrap}
+#toast.hint{white-space:normal;width:max-content;max-width:min(560px,86vw);border-radius:12px;line-height:1.5;text-align:center}
 #panel{position:fixed;top:0;right:0;bottom:0;width:330px;max-width:94vw;background:var(--panel);border-left:1px solid var(--line);padding:14px 16px 28px;overflow-y:auto;transform:translateX(105%);transition:transform .2s;font-size:13px}
 #panel.open{transform:none}
 @media (min-width:760px){body.panel-open #overlay{left:calc((100vw - 330px) / 2)}}
@@ -228,7 +229,8 @@ const STAGES = [
     '#.....o.....#.....o....#',
     '########################'] },
   // = 溝（ジャンプで越える）/ C チェックポイント（落ちたらここから）
-  { name: 'とびこえろ', hint: '<b>溝（細長い穴）</b>はジャンプで跳び越える。コントローラーを<b>上にクイッと振る</b>と跳ぶ（<kbd>B</kbd>・<kbd>Space</kbd>・クリックでも可）。', map: [
+  { name: 'とびこえろ', hint: '<b>溝（細長い穴）</b>はジャンプで跳び越える。コントローラーを<b>上にクイッと振る</b>と跳ぶ（<kbd>B</kbd>・<kbd>Space</kbd>・クリックでも可）。',
+    hintTouch: '<b>溝（細長い穴）</b>はジャンプで跳び越える。本体を<b>上にクイッと振る</b>と跳ぶ。', map: [
     '########################',
     '#.......==...o.........#',
     '#.......==..........G..#',
@@ -544,7 +546,7 @@ function parseStage(def) {
     return { x0, x1, z0, z1, dir: q.dir, len: q.dir === 'E' || q.dir === 'W' ? x1 - x0 : z1 - z0 };
   });
   const cellAt = (x, z) => { const c = Math.floor(x / CELL + W / 2), r = Math.floor(z / CELL + H / 2); return rows[r] ? rows[r][c] : undefined; };
-  return { name: def.name, hint: def.hint || '', W, H, rows, width: W * CELL, depth: H * CELL, walls, holes, rects, pits, checks, start, goal, wallBoxes, tunnels, roofs, seesaws, movers, cellAt, ...two, ramps };
+  return { name: def.name, hint: def.hint || '', hintTouch: def.hintTouch || '', W, H, rows, width: W * CELL, depth: H * CELL, walls, holes, rects, pits, checks, start, goal, wallBoxes, tunnels, roofs, seesaws, movers, cellAt, ...two, ramps };
 }
 
 /* =====================================================================
@@ -986,23 +988,34 @@ function devAvgUpDev() {   // 直近の「上」の平均（本体の座標）
 }
 function devAvgUp() { const u = devAvgUpDev(); return u && rotUp(u, dev.angle == null ? 0 : dev.angle); }   // 画面の座標
 const devLive = () => dev.on && performance.now() - dev.lastT < 600;
-// 許可を求めてセンサーを使い始める（ボタンを押したときに呼ぶ）
-function enableDeviceSensors() {
+// センサーの値が届いていて、水平を決められるだけの数がたまっているか
+const devReady = () => devLive() && dev.hist.length >= 6;
+// 許可を求めてセンサーを使い始める（ボタンや面をタップしたときに呼ぶ。then: 値が届き始めたら呼ぶ）
+function enableDeviceSensors(then) {
   sfx.unlock();
   if (!window.isSecureContext) { flash('iPhone・iPad では https のページで開く必要があります'); dev.denied = true; showOverlay(); return; }
   // 先に受け取る準備をしておく（許可が下りると、そのまま値が届き始める）
   if (!dev.listening) { addEventListener('deviceorientation', onOrient); addEventListener('devicemotion', onMotionEv); dev.listening = true; }
-  const ok = () => { dev.asked = true; dev.denied = false; showOverlay(); updateStatus(); };
-  const fail = () => { dev.denied = true; flash('傾きセンサーの許可が得られませんでした'); showOverlay(); };
-  // 「許可されない」と返っても実際には値が届く環境があるので、少し待って値が来ているかで決める
-  const check = () => setTimeout(() => (devLive() ? ok() : fail()), 900);
+  const ok = () => { dev.asked = true; dev.denied = false; showOverlay(); updateStatus(); if (then) then(); };
+  const fail = granted => {
+    if (granted) { dev.asked = true; flash('傾きの値が届きません'); }
+    else { dev.denied = true; flash('傾きセンサーの許可が得られませんでした'); }
+    showOverlay();
+  };
+  // 許可が下りても値が届き始めるまで少しかかる。「許可されない」と返っても実際には値が届く環境もある。
+  // どちらも、値が来るのを少し待って決める
+  const wait = granted => {
+    const t0 = performance.now();
+    const tick = () => devReady() ? ok() : performance.now() - t0 < (granted ? 1500 : 900) ? setTimeout(tick, 40) : fail(granted);
+    tick();
+  };
   const DOE = window.DeviceOrientationEvent, DME = window.DeviceMotionEvent;
   if (DOE && typeof DOE.requestPermission === 'function') {
     // ボタンを押した流れの中で両方の許可をまとめて求める（iOS では一度の確認で両方許可される）
     const reqs = [DOE.requestPermission()];
     if (DME && typeof DME.requestPermission === 'function') reqs.push(DME.requestPermission().catch(() => 'denied'));
-    Promise.all(reqs).then(r => (r[0] === 'granted' ? (ok(), setTimeout(() => { if (!devLive()) flash('傾きの値が届きません'); }, 1200)) : check())).catch(check);
-  } else check();
+    Promise.all(reqs).then(r => wait(r[0] === 'granted')).catch(() => wait(false));
+  } else wait(false);
 }
 setInterval(() => { dev.rate = dev.cnt; dev.cnt = 0; }, 1000);
 // 画面を消さない（プレイ中）
@@ -2351,7 +2364,17 @@ function gotoStage(i) {
   G.previewed = null;
   G.phase = 'ready';
   if (i === 0) stageTimes = [];
+  // iPhone・iPad: 「開始」を挟まず、面を選んだらすぐ始める（タップしたときの持ち方が水平になる）
+  if (sensorOnly && devReady()) { startNow(); return; }
   showOverlay();
+}
+// すぐ始める（準備画面を出さないので、面のヒントは始まったときに少しのあいだ出す）
+function startNow() { startPlay(); const h = stageHint(G.stage); if (h) hintToast(h); }
+// センサーがまだ動いていなければ許可を求め、値が届いたらその面を始める（タップの流れの中で呼ぶ）
+function quickStart(i) {
+  gotoStage(i);
+  if (!sensorOnly || G.phase !== 'ready' || !window.isSecureContext) return;
+  enableDeviceSensors(() => { if (G.phase === 'ready' && G.stageIdx === i) startNow(); });
 }
 function openSelect() {
   G.phase = 'select'; G.sel = G.stageIdx || 0; keepAwake(false); sfx.roll(0, false); haptics.silence(); closePanel();
@@ -2373,7 +2396,7 @@ function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
   showOverlay();
 }
 function startPlay() {
-  if (G.src === 'gyro' || G.src === 'device' || (pad.connected && motion.ready)) doCalib(true);
+  if (G.src === 'gyro' || G.src === 'device' || devLive() || (pad.connected && motion.ready)) doCalib(true);
   keepAwake(true);
   G.phase = 'play'; G.time = 0; G.falls = 0;
   resetStageState();
@@ -2409,7 +2432,7 @@ function nextStage() {
 function act(a) {
   if (a === 'select') { openSelect(); return; }
   switch (G.phase) {
-    case 'select': if (a === 'a') gotoStage(G.sel); break;
+    case 'select': if (a === 'a') quickStart(G.sel); break;
     case 'ready': if (a === 'a') startPlay(); else if (a === 'b') openSelect(); else if (a === 'recal') doCalib(); break;
     case 'play': if (a === 'a' || a === 'b') jump('button'); else if (a === 'pause') pause(); else if (a === 'recal') doCalib(); else if (a === 'retry') retry(); break;
     case 'pause': if (a === 'pause' || a === 'a' || a === 'b') resume(); else if (a === 'retry') retry(); else if (a === 'recal') doCalib(); break;
@@ -2428,6 +2451,7 @@ function keysHelp() {
     ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>L</kbd>/<kbd>R</kbd> 水平の合わせ直し　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
     : 'クリック/<kbd>Space</kbd> 開始・次へ・ジャンプ　<kbd>↑↓←→</kbd> でも傾く　<kbd>Esc</kbd> 一時停止　<kbd>R</kbd> やり直し';
 }
+const stageHint = st => (sensorOnly && st.hintTouch) || st.hint;
 function showOverlay() {
   const o = $('#overlay'), st = G.stage, n = G.stageIdx + 1, N = STAGES.length;
   const b = best[String(G.stageIdx)];
@@ -2439,7 +2463,7 @@ function showOverlay() {
     }).join('') + `</div>`;
   } else if (G.phase === 'ready') {
     h = `<h2>STAGE ${n} / ${N}　${st.name}</h2>
-      <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${st.hint ? `<p>${st.hint}</p>` : ''}`;
+      <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${stageHint(st) ? `<p>${stageHint(st)}</p>` : ''}`;
     if (usingPad()) h += S.input === 'stick'
       ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。<kbd>A</kbd> で開始。</p>`
       : `<p>コントローラーを<b>楽な姿勢で水平に</b>持って <kbd>A</kbd>。<br>そのときの持ち方が「水平」になります。</p>`;
@@ -2477,8 +2501,8 @@ function showOverlay() {
 $('#overlay').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   sfx.unlock();
-  if (t.dataset.sensor) { enableDeviceSensors(); return; }
-  if (t.dataset.stage) { gotoStage(+t.dataset.stage); return; }
+  if (t.dataset.sensor) { enableDeviceSensors(sensorOnly ? () => { if (G.phase === 'ready') startNow(); } : null); return; }
+  if (t.dataset.stage) { quickStart(+t.dataset.stage); return; }
   if (t.dataset.act) act(t.dataset.act);
   if (t.dataset.open === 'settings') openPanel();
 });
@@ -2490,7 +2514,9 @@ $('#overlay').addEventListener('pointerover', e => {
 });
 
 let toastT = 0;
-function flash(msg) { const t = $('#toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => (t.style.opacity = 0), 1600); }
+function flash(msg) { const t = $('#toast'); t.classList.remove('hint'); t.textContent = msg; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => (t.style.opacity = 0), 1600); }
+// 面のヒント（iPhone・iPad では準備画面を出さないので、始まったときに 4 秒ほど出す）
+function hintToast(html) { const t = $('#toast'); t.classList.add('hint'); t.innerHTML = html; t.style.opacity = 1; clearTimeout(toastT); toastT = setTimeout(() => (t.style.opacity = 0), 4000); }
 
 function updateHud() {
   const sel = G.phase === 'select';
