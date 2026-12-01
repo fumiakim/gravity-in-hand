@@ -75,6 +75,7 @@ kbd{display:inline-block;min-width:1.4em;border:1px solid #566;border-bottom-wid
 <div class="bar">
   <span class="status" id="status"></span>
   <button id="btnConnect">コントローラーを接続</button>
+  <button id="btnSelect" hidden>面を選ぶ</button>
   <button id="btnSettings">設定</button>
 </div>
 
@@ -1452,17 +1453,11 @@ Object.assign(sun.shadow.camera, { left: -1.2, right: 1.2, top: 1.2, bottom: -1.
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.006;
 scene.add(sun);
 
-// 床と台座（水平のまま。傾くのは盤だけ）
+// 床（水平のまま。傾くのは盤だけ）。盤の下の支えは描かない
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), new THREE.MeshStandardMaterial({ color: 0x2a3142, roughness: 0.95 }));
 floor.rotation.x = -Math.PI / 2; floor.position.y = -0.55; floor.receiveShadow = true;
 scene.add(floor);
-const metal = new THREE.MeshStandardMaterial({ color: 0x707784, metalness: 0.8, roughness: 0.35 });
-const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.05, 0.48, 24), metal);
-stand.position.y = -0.31; stand.castShadow = true; scene.add(stand);
-const joint = new THREE.Mesh(new THREE.SphereGeometry(0.042, 24, 16), metal);
-joint.position.y = -0.098; scene.add(joint);   // 盤の下面（−0.05）に食い込まない高さ
-const standBase = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.025, 40), metal);
-standBase.position.y = -0.538; standBase.receiveShadow = true; scene.add(standBase);
+const metal = new THREE.MeshStandardMaterial({ color: 0x707784, metalness: 0.8, roughness: 0.35 });   // シーソーの軸などに使う
 
 const board = new THREE.Group();   // 盤の中心（表面）が回転の中心
 scene.add(board);
@@ -2493,6 +2488,8 @@ function flash(msg) { const t = $('#toast'); t.textContent = msg; t.style.opacit
 function updateHud() {
   const sel = G.phase === 'select';
   $('#hTime').hidden = sel; $('#hSub').hidden = sel; meter.hidden = sel;
+  const bs = $('#btnSelect'), bsHide = !isTouch || sel;   // iPhone・iPad はキーがないので、いつでも面選びへ戻れるボタンを出す
+  if (bs.hidden !== bsHide) bs.hidden = bsHide;
   $('#hStage').textContent = sel ? '面を選ぶ' : `STAGE ${G.stageIdx + 1}　${G.stage.name}`;
   $('#hTime').textContent = fmtT(G.time);
   const b = best[String(G.stageIdx)];
@@ -2665,6 +2662,7 @@ function closePanel() { $('#panel').classList.remove('open'); document.body.clas
 buildPanel();
 
 /* ---------- イベント ---------- */
+$('#btnSelect').onclick = () => { sfx.unlock(); act('select'); };
 $('#btnSettings').onclick = () => { sfx.unlock(); $('#panel').classList.contains('open') ? closePanel() : openPanel(); };
 $('#btnConnect').onclick = async () => {
   sfx.unlock();
