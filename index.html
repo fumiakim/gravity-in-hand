@@ -908,6 +908,9 @@ const hasOrient = typeof DeviceOrientationEvent !== 'undefined';
 // hist は本体の座標の「上」（画面の向きを決め直しても使えるように）
 const dev = { on: false, asked: false, denied: false, up: [0, 0, 1], upDev: [0, 0, 1], lastT: 0, cnt: 0, rate: 0, HN: 32, hist: [], sign: 0, angle: null, angAuto: 0, angHow: '', memAng: null };
 const isIOS = !!(window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') || /[?&]ios\b/.test(location.search);   // ?ios: パソコンで iPhone・iPad の扱いを確かめる
+// iPhone・iPad は傾きセンサーだけで遊ぶ（タッチ・キー・コントローラーで盤を傾けない。タップで跳ばない）。
+// Mac の Safari にも requestPermission があるので、タッチできる機器に限る
+const sensorOnly = isIOS && isTouch;
 // ブラウザが知らせる画面の回転角（本体の縦持ちから）
 function reportedAngle() {
   const so = screen.orientation, a = so && typeof so.angle === 'number' ? so.angle : typeof window.orientation === 'number' ? window.orientation : 0;
@@ -1058,6 +1061,7 @@ const keyTilt = () => {
 
 function inputSource() {
   if (G.forceSrc) return G.forceSrc;
+  if (sensorOnly) return devLive() ? 'device' : 'none';   // センサーが動くまで盤は水平のまま
   if (pad.connected) return S.input === 'stick' || !motion.ready ? 'stick' : 'gyro';
   if (devLive()) return 'device';
   if (keyTilt()) return 'keys';
@@ -2418,6 +2422,7 @@ function act(a) {
 const usingPad = () => pad.connected;
 function keysHelp() {
   if (G.phase === 'select') return usingPad() ? '十字キー/スティックで選ぶ　<kbd>A</kbd> 決定' : isTouch ? '面をタップして選ぶ' : 'クリック、または <kbd>↑↓←→</kbd> で選んで <kbd>Space</kbd>';
+  if (sensorOnly) return '<b>本体を傾けて</b>玉を転がす　<b>上に振る</b>: ジャンプ　画面をタップ: 開始・次へ　右上の「設定」: 一時停止';
   if (!usingPad() && isTouch) return '画面をタップ: 開始・次へ・ジャンプ　<b>上に振る</b>: ジャンプ　右上の「設定」: 一時停止';
   return usingPad()
     ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>L</kbd>/<kbd>R</kbd> 水平の合わせ直し　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
@@ -2448,7 +2453,9 @@ function showOverlay() {
     else h += `<p><b>マウスの方向へ</b>盤が傾きます（画面の中央が水平）。<br>コントローラーは右上の「接続」から。</p>`;
     if (b != null) h += `<p>ベスト ${fmtT(b)} 秒</p>`;
     const needSensor = !usingPad() && isTouch && hasOrient && !devLive() && window.isSecureContext;
-    h += needSensor ? `<div class="btns"><button class="primary" data-sensor="1">傾きセンサーを使う</button><button data-act="a">センサーなしで開始</button></div>`
+    h += sensorOnly && !devLive() ? (window.isSecureContext ? `<div class="btns"><button class="primary" data-sensor="1">傾きセンサーを使う</button><button data-act="select">面を選ぶ</button></div>`
+        : `<div class="btns"><button class="primary" data-act="select">面を選ぶ</button></div>`)
+      : needSensor ? `<div class="btns"><button class="primary" data-sensor="1">傾きセンサーを使う</button><button data-act="a">センサーなしで開始</button></div>`
       : `<div class="btns"><button class="primary" data-act="a">開始</button><button data-act="select">面を選ぶ</button></div>`;
   } else if (G.phase === 'pause') {
     h = `<h2>一時停止</h2><p>傾きは無視しています。</p>
@@ -2504,7 +2511,7 @@ function updateStatus() {
   else if (!pad.supported) s = 'WebHID 非対応のブラウザ（Mac の Chrome / Edge で開く）｜<b>マウス</b>で操作';
   else s = G.src === 'keys' ? '<b>矢印キー</b>で操作' : '<b>マウス</b>で操作（中央が水平）';
   if (s !== lastStatus) { $('#status').innerHTML = s; lastStatus = s; }
-  $('#btnConnect').hidden = !pad.supported || pad.connected;
+  $('#btnConnect').hidden = sensorOnly || !pad.supported || pad.connected;
 }
 
 // 傾きメーター: 外円 = 最大傾斜、輪 = 入力の目標、点 = 実際の盤（玉が転がる方向に描く）
@@ -2576,14 +2583,14 @@ function buildPanel() {
     <div class="row"><button data-preset="std">標準</button><button data-preset="one">1対1</button><button data-preset="vel">すぐ止まる</button></div>
     <p class="note">標準＝Monkey Ball 風（感度2倍・見た目0.6倍）。1対1＝手の傾き＝盤の傾き。すぐ止まる＝減衰を強めて速度制御寄りに。</p>
     <div class="sec">入力</div>
-    <label class="ck">コントローラー:
-      <select id="s_input"><option value="gyro">ジャイロ（傾き）</option><option value="stick">スティック</option></select></label>
-    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button><button id="pReinit">ジャイロを起動し直す</button></div>
+    ${sensorOnly ? '<p class="note">本体の傾きセンサーで操作する。</p>' : `<label class="ck">コントローラー:
+      <select id="s_input"><option value="gyro">ジャイロ（傾き）</option><option value="stick">スティック</option></select></label>`}
+    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button>${sensorOnly ? '' : '<button id="pReinit">ジャイロを起動し直す</button>'}</div>
     <div class="sec">傾きの対応</div>`;
   for (const s of SPEC) h += sliderHtml(s);
   h += `<label class="ck"><input type="checkbox" id="s_circle">斜めも同じ上限（円で制限）</label>
     <p class="note">切ると Monkey Ball と同じく軸ごとに制限され、斜めが約1.4倍強くなる。</p>
-    <div class="sec">振動（Switch Pro 互換モード）</div>
+    ${sensorOnly ? '' : `<div class="sec">振動（Switch Pro 互換モード）</div>
     <label class="ck"><input type="checkbox" id="s_rumble">振動する</label>
     <p class="note">スタート・壁にぶつかった時・穴に落ちた時・ゴールで震える。強さではなくリズムと長さで区別する（強く当たるほど長く震える）。</p>
     <div class="row" style="margin-top:6px"><button data-ev="start">スタート</button><button data-ev="wall">壁（軽く）</button><button data-ev="wallHard">壁（強く）</button><button data-ev="fall">穴</button><button data-ev="goal">ゴール</button></div>
@@ -2597,12 +2604,12 @@ function buildPanel() {
       <p class="note" style="margin-top:8px">強弱テスト（弱→強の5段階）</p>
       <div class="row" style="margin-top:4px"><button data-rtest="amp">振幅</button><button data-rtest="pulse">オンオフ間隔</button><button data-rtest="low">低い帯域だけ</button><button data-rtest="high">高い帯域だけ</button></div>
     </div>
-    <p class="note" id="rumbleState"></p>
+    <p class="note" id="rumbleState"></p>`}
     <div class="sec">ジャンプ</div>
-    <label class="ck"><input type="checkbox" id="s_jump">コントローラーを上に振って跳ぶ</label>
+    <label class="ck"><input type="checkbox" id="s_jump">${sensorOnly ? '本体' : 'コントローラー'}を上に振って跳ぶ</label>
     ${SPEC_J.map(sliderHtml).join('')}
-    <p class="note">ボタン（A・B）、Space、クリックでも跳べる。</p>
-    <div class="sec">軸の向き（ジャイロの向きが合わないとき）</div>
+    ${sensorOnly ? '' : '<p class="note">ボタン（A・B）、Space、クリックでも跳べる。</p>'}
+    <div class="sec">軸の向き（${sensorOnly ? '傾き' : 'ジャイロ'}の向きが合わないとき）</div>
     <label class="ck"><input type="checkbox" id="s_invX">左右を反転</label>
     <label class="ck"><input type="checkbox" id="s_invY">前後を反転</label>
     <label class="ck"><input type="checkbox" id="s_swap">前後と左右を入れ替え</label>
@@ -2632,7 +2639,7 @@ function buildPanel() {
   p.addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.id === 'pClose') closePanel();
-    else if (t.id === 'pCalib') { if (!doCalib()) flash('コントローラー（ジャイロ）がつながっていません'); }
+    else if (t.id === 'pCalib') { if (!doCalib()) flash(sensorOnly ? '傾きセンサーがまだ動いていません' : 'コントローラー（ジャイロ）がつながっていません'); }
     else if (t.id === 'pReinit') { if (!pad.connected) flash('コントローラーがつながっていません'); else pad.reinit().then(ok => { motion.reset(pad.proto); calib.C = null; flash(ok ? 'ジャイロを起動し直しました' : '起動し直せませんでした'); }); }
     else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); if (devLive()) { detectScreenAngle(); doCalib(true); } syncPanel(); flash('初期値に戻しました'); }
     else if (t.id === 'pDevRot') {
@@ -2681,7 +2688,8 @@ motion.onNear = dev.onNear = v => { if (S.jump && G.phase === 'play') logEv({ ev
 $('#gl').addEventListener('pointerdown', () => {
   sfx.unlock();
   if (G.phase === 'pause' || G.phase === 'select') return;
-  if (G.phase === 'ready' && !usingPad() && isTouch && hasOrient && !devLive() && window.isSecureContext) return;   // まずセンサーのボタンを押してもらう
+  if (G.phase === 'ready' && !usingPad() && isTouch && hasOrient && !devLive() && (window.isSecureContext || sensorOnly)) return;   // まずセンサーのボタンを押してもらう
+  if (sensorOnly && G.phase === 'play') return;   // iPhone・iPad: 跳ぶのは本体を上に振ったときだけ
   act('a');
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); haptics.silence(); } });
@@ -2696,6 +2704,7 @@ addEventListener('pointermove', e => {
   mouse.seen = true;
 });
 addEventListener('keydown', e => {
+  if (sensorOnly) return;   // iPhone・iPad は傾きセンサーだけで遊ぶ
   sfx.unlock();
   const inForm = e.target.closest && e.target.closest('input,select,button');
   if (G.phase === 'select' && e.code.startsWith('Arrow') && !inForm) { e.preventDefault(); moveSel({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -gridCols(), ArrowDown: gridCols() }[e.code]); return; }
