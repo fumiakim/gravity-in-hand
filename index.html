@@ -151,13 +151,16 @@ const CELL = 0.05;        // マップ1マス
 const BALL_R = 0.02;
 const HOLE_R = 0.03;
 const GOAL_R = 0.034;
-const WALL_H = 0.041;       // 壁・仕切りの高さ（2026-11-30 に 0.082 → 半分）。ジャンプや跳ね上げで越えられる
+const WALL_H = 0.08;        // 壁・仕切りの高さ（2026-11-30 に 0.082 → 0.041、2026-12-03 に 0.08 へ戻す）。ジャンプでは越えられない（JUMP_CEIL）
 const G_BASE = 1.6;       // 重力 [単位/s²]。g/r = 80（SMB ≈71、Marble Blast 100 の間。転がり慣性 5/7 を含めた値）
 const STEP = 1 / 240;     // 固定ステップ
 const RESTITUTION = 0.5;  // 壁の反発（SMB 0.5）
 const VMAX = 2.0;         // 速度上限（1ステップ 8.3mm < 半径、すり抜けない）
-const JUMP_H = 0.06;      // ジャンプの高さ（玉の下端）。2026-11-29 に 0.03 → 0.06（2倍）。壁（0.041）より高いので壁を跳び越えられる
+const JUMP_H = 0.06;      // ジャンプの高さ（玉の下端）。2026-11-29 に 0.03 → 0.06（2倍）
 const JUMP_MAX = 0.072;
+// 跳んだ玉が上がれる高さ（その階の床から）。壁の上端より 8mm 低い＝跳んで壁の間を近道できない。
+// 宙で盤を大きく傾けて重力が弱まっても、ここで止める（盤が裏返る・激しく振って投げ出されるときは止めない）
+const JUMP_CEIL = WALL_H - 0.008;
 const OUT_H = 0.35;
 const ROOF_T = 0.012;     // トンネルの屋根の厚み（屋根は壁の上に載る）
 const DECK_T = ROOF_T;             // 2階建ての面: 上の階の床板の厚み（下の階の壁の上に載る）
@@ -1112,7 +1115,7 @@ function doCalib(quiet = false) {
    ===================================================================== */
 const G = { phase: 'ready', stageIdx: 0, stage: null, time: 0, falls: 0, src: 'mouse', forceSrc: null, forceTarget: null, clearT: 0, respawnPt: null, jumpCool: 0, landImpact: 0 };
 // h, vh: 盤面から玉の下端までの高さと、その速さ（ジャンプ中だけ 0 以外）
-const ball = { x: 0, z: 0, vx: 0, vz: 0, y: BALL_R, vy: 0, h: 0, vh: 0, mode: 'hold', t: 0, hx: 0, hz: 0, sink: 0 };
+const ball = { x: 0, z: 0, vx: 0, vz: 0, y: BALL_R, vy: 0, h: 0, vh: 0, mode: 'hold', t: 0, hx: 0, hz: 0, sink: 0, jumpTop: null };
 let impactMax = 0, impactNx = 0;
 
 // 盤の角度の履歴（玉の下の盤面がどう動いたか＝跳ね上げの計算用）。[ax, az]（ラジアン）
@@ -1227,15 +1230,21 @@ function physStep(dt) {
   let air = ball.h > ground() + (onRamp ? 0.003 : 1e-5) || ball.vh > 0 || lift > 0;
   if (!air) { const gr0 = ground(); if (ball.h < gr0 || onRamp) ball.h = gr0; }   // 下の地面（シーソーの板など）が上がってきたら一緒に上がる
   if (air) {
-    // 宙にいる間: 法線方向は lift で動く。盤面内は同じ重力成分で動き続ける（穴は素通り、壁より高ければ壁も越える）
+    // 宙にいる間: 法線方向は lift で動く。盤面内は同じ重力成分で動き続ける（穴は素通り、壁より高ければ壁も越える＝投げ出されたときだけ）
     ball.vh += lift * dt;
     ball.h += ball.vh * dt;
+    // 跳んだ玉は壁の上端より上へ行かない（盤から離れる向きの力＝裏返し・激しい振りのときは制限しない）
+    if (ball.jumpTop != null) {
+      if (lift > 0) ball.jumpTop = null;
+      else if (ball.h > ball.jumpTop) { ball.h = ball.jumpTop; if (ball.vh > 0) ball.vh = 0; }
+    }
     // トンネルの中・上の階の床板の下は天井がある（玉の上端が壁の高さまで）
     if (ball.h < WALL_H && ball.h > WALL_H - 2 * BALL_R && (inTunnel(st) || underDeck(st))) { ball.h = WALL_H - 2 * BALL_R; if (ball.vh > 0) ball.vh = 0; }
     const gr = ground();
     if (ball.h <= gr && ball.vh <= 0) {
       const imp = -ball.vh;
       ball.h = gr; ball.vh = imp > 0.12 ? imp * 0.3 : 0;   // 小さく1回跳ね返る
+      ball.jumpTop = null;
       if (imp > 0.04) G.landImpact = Math.max(G.landImpact, imp);
     }
     if (ball.h > OUT_H) { startOut(); return; }
@@ -1365,7 +1374,7 @@ function respawn(drop = true) {
   if (ballMesh.parent !== board) board.attach(ballMesh);
   tiltHist.a = tiltHist.b = null;
   const s = G.respawnPt || G.stage.start;
-  Object.assign(ball, { x: s.x, z: s.z, vx: 0, vz: 0, sink: 0, t: 0, h: s.h || 0, vh: 0 });   // 上の階のスタート・チェックポイントは h > 0
+  Object.assign(ball, { x: s.x, z: s.z, vx: 0, vz: 0, sink: 0, t: 0, h: s.h || 0, vh: 0, jumpTop: null });   // 上の階のスタート・チェックポイントは h > 0
   if (drop) { ball.mode = 'drop'; ball.y = 0.2 + ball.h; ball.vy = 0; } else { ball.mode = 'hold'; ball.y = BALL_R + ball.h; }
 }
 // 場外: 盤（見た目の回転）の上の位置と速さを世界の座標に直し、玉を盤から外して投げ出す
@@ -1402,6 +1411,7 @@ function jump(src, v = 0) {
   const H = Math.min(JUMP_MAX, JUMP_H * S.jumpH * (0.7 + 0.3 * strength));   // 強く振るほど高く
   const gn = Math.max(0.3, Math.cos(tilt.x * D2R) * Math.cos(tilt.z * D2R)) * G_BASE * S.grav;
   ball.vh = Math.sqrt(2 * gn * H); ball.h += 1e-6; ball.sink = 0;
+  ball.jumpTop = (G.stage.deckRects.length && ball.h >= DECK_TOP - BALL_R - 0.001 ? DECK_TOP : 0) + JUMP_CEIL;
   G.jumpCool = 0.2;
   sfx.jump(); haptics.jump();
   logEv({ ev: 'jump', src, v: +v.toFixed(2), th: S.jumpTh, H: +H.toFixed(3) });
@@ -1981,11 +1991,13 @@ const projBase = new THREE.Matrix4();   // 傾いていない盤を写す投影�
 // top: 真上から見下ろす（iPhone・iPad の傾きで遊ぶとき）。手前が縮まないぶん盤が大きく写るので、
 // zoom は使わず外枠まで全部入れる（端を欠くと、外周の通路が見えなくなる）
 const PLAY_ZOOM = 1.2;
+// 外枠の上面の高さ（2階建ての面は上の階の外枠まで）
+const frameTop = () => G.stage && G.stage.deckRects.length ? DECK_TOP + WALL_H : WALL_H;
 function fitCamera(aspect, zoom = 1, top = false) {
   camera.aspect = aspect;
   const vt = Math.tan(camera.fov / 2 * D2R), ht = vt * aspect;
   if (top) {
-    const d = Math.max(0.61 / ht, 0.46 / vt) + WALL_H;   // 外枠の上面が描く領域にちょうど収まる高さ
+    const d = Math.max(0.61 / ht, 0.46 / vt) + frameTop();   // 外枠の上面が描く領域にちょうど収まる高さ
     camera.up.set(0, 0, -1);   // 画面の上 = 盤の奥
     camera.position.set(0, d, 0);
     camera.lookAt(0, 0, 0);
@@ -2067,7 +2079,7 @@ function render(now) {
   if (G.phase === 'select') { const ov = $('#overlay'); if (!ov.hidden) vh = clamp(Math.floor(ov.getBoundingClientRect().top) - 6, 120, H); }
   const zoom = G.phase === 'select' ? 1 : PLAY_ZOOM;   // 面選びでは盤全体を見せる
   const top = topView();
-  const key = W + 'x' + H + ':' + vh + ':' + zoom + ':' + top;
+  const key = W + 'x' + H + ':' + vh + ':' + zoom + ':' + top + ':' + (top ? frameTop() : 0);
   if (key !== viewKey) {
     viewKey = key; fitCamera(W / vh, zoom, top);
     // 上の領域（高さ vh）に盤が収まるように写し、その下（メニューの後ろ）も床が続くように描く範囲だけ下へ広げる
