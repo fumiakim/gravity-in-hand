@@ -2218,6 +2218,51 @@ function buildDeck(st, wood) {
   return [top, under, ...rims, grate, upIn, upFrame, ...shafts, ...st.ramps.map(rampMesh)].filter(Boolean);
 }
 
+// 盤の板の形（形の座標 = (x, −z)）: 溝（=）でないマスの集まりの輪郭をたどる。
+// 盤の中の溝は板の穴、盤の端に接する溝は板の切り欠き、盤を横切る溝なら板が分かれる（端に細い板を残さない）。
+// 丸い穴（落とし穴・ゴール）は、中心を含む板にあける
+function boardShapes(st) {
+  const W = st.W, H = st.H, rows = st.rows;
+  const solid = (r, c) => r >= 0 && c >= 0 && r < H && c < W && rows[r][c] !== '=';
+  // 輪郭の辺: マス目の座標 (c, r)（r は下向き）で、板を右手に見る向き（上の辺は左→右）
+  const out = new Map(), K = (c, r) => c * 1000 + r;
+  const add = (c0, r0, c1, r1) => { const k = K(c0, r0); if (!out.has(k)) out.set(k, []); out.get(k).push({ c0, r0, c1, r1, used: false }); };
+  for (let r = 0; r < H; r++) for (let c = 0; c < W; c++) {
+    if (!solid(r, c)) continue;
+    if (!solid(r - 1, c)) add(c, r, c + 1, r);
+    if (!solid(r, c + 1)) add(c + 1, r, c + 1, r + 1);
+    if (!solid(r + 1, c)) add(c + 1, r + 1, c, r + 1);
+    if (!solid(r, c - 1)) add(c, r + 1, c, r);
+  }
+  const loops = [];
+  for (const list of out.values()) for (const e0 of list) {
+    if (e0.used) continue;
+    const loop = [];
+    for (let e = e0; e && !e.used;) {
+      e.used = true; loop.push([e.c0, e.r0]);
+      const dx = e.c1 - e.c0, dy = e.r1 - e.r0, cross = n => dx * (n.r1 - n.r0) - dy * (n.c1 - n.c0);
+      e = (out.get(K(e.c1, e.r1)) || []).filter(n => !n.used).sort((a, b) => cross(b) - cross(a))[0];   // 右に曲がる辺から（角だけで接するマスは別の板）
+    }
+    let area = 0;
+    for (let i = 0; i < loop.length; i++) { const a = loop[i], b = loop[(i + 1) % loop.length]; area += a[0] * b[1] - b[0] * a[1]; }
+    const pts = loop.filter((q, i) => { const a = loop[(i + loop.length - 1) % loop.length], b = loop[(i + 1) % loop.length]; return (q[0] - a[0]) * (b[1] - q[1]) - (q[1] - a[1]) * (b[0] - q[0]) !== 0; });   // 一直線に並んだ点は省く
+    loops.push({ pts: pts.map(([c, r]) => [(c - W / 2) * CELL, -(r - H / 2) * CELL]), outer: area > 0 });
+  }
+  const inPoly = (pts, x, y) => {
+    let inside = false;
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) { const [xi, yi] = pts[i], [xj, yj] = pts[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside; }
+    return inside;
+  };
+  const v2 = pts => pts.map(([x, y]) => new THREE.Vector2(x, y));
+  const shapes = loops.filter(l => l.outer).map(l => ({ s: new THREE.Shape(v2(l.pts)), pts: l.pts }));
+  const owner = (x, y) => shapes.find(o => inPoly(o.pts, x, y)) || shapes[0];
+  for (const l of loops) if (!l.outer) { const [a, b] = l.pts; owner((a[0] + b[0]) / 2, (a[1] + b[1]) / 2).s.holes.push(new THREE.Path(v2(l.pts))); }
+  const circ = (x, z, R) => { const q = new THREE.Path(); q.absarc(x, -z, R, 0, Math.PI * 2, true); owner(x, -z).s.holes.push(q); };
+  for (const h of st.holes) circ(h.x, h.z, HOLE_R);
+  circ(st.goal.x, st.goal.z, GOAL_R);
+  return shapes.map(o => o.s);
+}
+
 function buildBoard(st) {
   for (const m of boardParts) {
     board.remove(m); m.traverse(o => { if (o.geometry) o.geometry.dispose(); });
@@ -2225,18 +2270,8 @@ function buildBoard(st) {
   }
   const m4Tmp = new THREE.Matrix4();
   boardParts = [];
-  // 盤面: 穴・ゴール・溝を本当にくり抜いた板（ShapeGeometry の穴）。形の y = 盤の −z
-  const hw = st.width / 2, hd = st.depth / 2, shape = new THREE.Shape();
-  shape.moveTo(-hw, -hd); shape.lineTo(hw, -hd); shape.lineTo(hw, hd); shape.lineTo(-hw, hd); shape.lineTo(-hw, -hd);
-  const circ = (x, z, R) => { const p = new THREE.Path(); p.absarc(x, -z, R, 0, Math.PI * 2, true); shape.holes.push(p); };
-  for (const h of st.holes) circ(h.x, h.z, HOLE_R);
-  circ(st.goal.x, st.goal.z, GOAL_R);
-  const eps = 0.0006;
-  for (const p of st.pits) {
-    const x0 = Math.max(p.x0, -hw + eps), x1 = Math.min(p.x1, hw - eps), z0 = Math.max(p.z0, -hd + eps), z1 = Math.min(p.z1, hd - eps);
-    const q = new THREE.Path(); q.moveTo(x0, -z0); q.lineTo(x0, -z1); q.lineTo(x1, -z1); q.lineTo(x1, -z0); q.lineTo(x0, -z0); shape.holes.push(q);
-  }
-  const topGeo = new THREE.ShapeGeometry(shape, 28);
+  // 盤面: 穴・ゴール・溝を本当にくり抜いた板（ShapeGeometry）。形の y = 盤の −z
+  const topGeo = new THREE.ShapeGeometry(boardShapes(st), 28);
   const pos = topGeo.attributes.position, uv = topGeo.attributes.uv;
   for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / st.width + 0.5, pos.getY(i) / st.depth + 0.5);   // テクスチャ（上＝奥）に合わせる
   const wood = boardWood(st.width, st.depth), ww = wallWood();
