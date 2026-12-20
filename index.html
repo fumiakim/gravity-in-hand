@@ -2408,7 +2408,9 @@ function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
   showOverlay();
 }
 function startPlay() {
-  if (G.src === 'gyro' || G.src === 'device' || devLive() || (pad.connected && motion.ready)) doCalib(true);
+  // コントローラーは重力が基準の傾きをそのまま使う（平らにした向きが水平。2026-12-20 に開始時の水平合わせをやめた）。
+  // iPhone・iPad は今までどおり、始めたときの持ち方を水平にする
+  if (!usingPad() && (G.src === 'device' || devLive())) doCalib(true);
   keepAwake(true);
   G.phase = 'play'; G.time = 0; G.falls = 0;
   resetStageState();
@@ -2460,7 +2462,7 @@ function keysHelp() {
   if (sensorOnly) return '<b>本体を傾けて</b>玉を転がす　<b>上に振る</b>: ジャンプ　画面をタップ: 開始・次へ　右上の「設定」: 一時停止';
   if (!usingPad() && isTouch) return '画面をタップ: 開始・次へ・ジャンプ　<b>上に振る</b>: ジャンプ　右上の「設定」: 一時停止';
   return usingPad()
-    ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>L</kbd>/<kbd>R</kbd> 水平の合わせ直し　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
+    ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
     : 'クリック/<kbd>Space</kbd> 開始・次へ・ジャンプ　<kbd>↑↓←→</kbd> でも傾く　<kbd>Esc</kbd> 一時停止　<kbd>R</kbd> やり直し';
 }
 const stageHint = st => (sensorOnly && st.hintTouch) || st.hint;
@@ -2478,7 +2480,7 @@ function showOverlay() {
       <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${stageHint(st) ? `<p>${stageHint(st)}</p>` : ''}`;
     if (usingPad()) h += S.input === 'stick'
       ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。<kbd>A</kbd> で開始。</p>`
-      : `<p>コントローラーを<b>楽な姿勢で水平に</b>持って <kbd>A</kbd>。<br>そのときの持ち方が「水平」になります。</p>`;
+      : `<p>コントローラーを<b>平らにする</b>と盤も水平になります（傾きは重力が基準）。<kbd>A</kbd> で開始。</p>`;
     else if (isTouch && hasOrient) {
       if (devLive()) h += `<p>本体を<b>楽な姿勢で水平に</b>持って「開始」。<br>そのときの持ち方が「水平」になります。</p>`;
       else if (!window.isSecureContext) h += `<p>傾きセンサーは <b>https</b> のページでしか使えません。</p>`;
@@ -2495,7 +2497,7 @@ function showOverlay() {
       : `<div class="btns"><button class="primary" data-act="a">開始</button><button data-act="select">面を選ぶ</button></div>`;
   } else if (G.phase === 'pause') {
     h = `<h2>一時停止</h2><p>傾きは無視しています。</p>
-      <div class="btns"><button class="primary" data-act="a">再開</button><button data-act="retry">やり直し</button><button data-act="select">面を選ぶ</button><button data-open="settings">設定</button>${usingPad() || devLive() ? '<button data-act="recal">水平を合わせ直す</button>' : ''}</div>`;
+      <div class="btns"><button class="primary" data-act="a">再開</button><button data-act="retry">やり直し</button><button data-act="select">面を選ぶ</button><button data-open="settings">設定</button>${!usingPad() && devLive() ? '<button data-act="recal">水平を合わせ直す</button>' : ''}</div>`;
   } else if (G.phase === 'clear') {
     h = `<h2>STAGE ${n} クリア！</h2><div class="big">${fmtT(G.time)} 秒</div>
       <p>落下 ${G.falls} 回　${G.newRec ? '<span class="rec">ベスト更新</span>' : `ベスト ${fmtT(b)} 秒`}</p>
@@ -2543,7 +2545,7 @@ function updateHud() {
 let lastStatus = '';
 function updateStatus() {
   let s;
-  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && !calib.C ? '（水平未設定）' : ''}`;
+  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && calib.C ? '（今の持ち方を水平にしています）' : ''}`;
   else if (G.src === 'device') s = `<b>本体の傾き</b> ${dev.rate}/秒｜画面の向き ${dev.angle}°${!calib.C ? '（水平未設定）' : ''}`;
   else if (isTouch && hasOrient) s = dev.denied ? '傾きセンサーが使えません' : '傾きセンサー未使用';
   else if (!pad.supported) s = 'WebHID 非対応のブラウザ（Mac の Chrome / Edge で開く）｜<b>マウス</b>で操作';
@@ -2623,7 +2625,8 @@ function buildPanel() {
     <div class="sec">入力</div>
     ${sensorOnly ? '<p class="note">本体の傾きセンサーで操作する。</p>' : `<label class="ck">コントローラー:
       <select id="s_input"><option value="gyro">ジャイロ（傾き）</option><option value="stick">スティック</option></select></label>`}
-    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button>${sensorOnly ? '' : '<button id="pReinit">ジャイロを起動し直す</button>'}</div>
+    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button>${sensorOnly ? '' : '<button id="pFlat">平らを水平に戻す</button><button id="pReinit">ジャイロを起動し直す</button>'}</div>
+    ${sensorOnly ? '' : '<p class="note">コントローラーは、平らにした向きが盤の水平（重力が基準）。「今の持ち方を水平にする」を押したときだけ、その持ち方が水平になる。</p>'}
     <div class="sec">傾きの対応</div>`;
   for (const s of SPEC) h += sliderHtml(s);
   h += `<label class="ck"><input type="checkbox" id="s_circle">斜めも同じ上限（円で制限）</label>
@@ -2678,8 +2681,9 @@ function buildPanel() {
     const t = e.target.closest('button'); if (!t) return;
     if (t.id === 'pClose') closePanel();
     else if (t.id === 'pCalib') { if (!doCalib()) flash(sensorOnly ? '傾きセンサーがまだ動いていません' : 'コントローラー（ジャイロ）がつながっていません'); }
+    else if (t.id === 'pFlat') { calib.C = null; flash('平らにした向きを「水平」に戻しました'); }
     else if (t.id === 'pReinit') { if (!pad.connected) flash('コントローラーがつながっていません'); else pad.reinit().then(ok => { motion.reset(pad.proto); calib.C = null; flash(ok ? 'ジャイロを起動し直しました' : '起動し直せませんでした'); }); }
-    else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); if (devLive()) { detectScreenAngle(); doCalib(true); } syncPanel(); flash('初期値に戻しました'); }
+    else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); if (usingPad()) calib.C = null; else if (devLive()) { detectScreenAngle(); doCalib(true); } syncPanel(); flash('初期値に戻しました'); }
     else if (t.id === 'pDevRot') {
       S.devRot = ((S.devRot || 0) + 90) % 360; saveSettings();
       if (devLive()) { detectScreenAngle(); doCalib(true); }
@@ -2768,7 +2772,7 @@ function pollPad() {
     if (d && (d !== selDir || now - selPrevT > 300)) { moveSel(d); selPrevT = now; }
     selDir = d;
   }
-  const map = { a: 'a', b: 'b', shoulder: 'recal', plus: 'pause', minus: 'retry' };
+  const map = { a: 'a', b: 'b', plus: 'pause', minus: 'retry' };   // L/R の水平合わせ直しは 2026-12-20 にやめた
   for (const k in map) { if (b[k] && !prevBtn[k]) act(map[k]); prevBtn[k] = b[k]; }
 }
 
