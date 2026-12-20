@@ -125,6 +125,7 @@ const DEFAULTS = {
   grav: 1.0,      // 重力の倍率（転がる速さ）
   circle: true,   // 斜めも同じ上限（円で制限）
   input: 'gyro',  // コントローラー接続時: gyro / stick
+  padPitch: 30,   // コントローラーの水平の基準: 上側（L・R の側）をこの角度だけ起こして持つと盤が水平 [°]。平らに置くと盤は奥へこの角度だけ傾く
   invX: false, invY: false, swap: false, devRot: 0,
   devFlat: true,   // iPhone・iPad: 盤を画面に固定し、傾けると見る角度（パース）だけが変わる
   parallax: 1.0,   // そのときの視点の回り込みの倍率（1 = 目は部屋に止まったまま）
@@ -1045,9 +1046,16 @@ const handRaw = { x: 0, z: 0 };    // ゲイン前の手の傾き（ジャイロ
 const mouse = { nx: 0, ny: 0, seen: false };
 const keysDown = new Set();
 
+// コントローラーの水平の基準: 上側を padPitch だけ起こした向きの「上」を (0,0,1) に写す回転（角度が変わったときだけ作り直す）
+let padLevelC = null, padLevelP = null;
+function padLevel() {
+  if (padLevelP !== S.padPitch) { const a = S.padPitch * D2R; padLevelC = rotToZ([0, Math.sin(a), Math.cos(a)]); padLevelP = S.padPitch; }
+  return padLevelC;
+}
 function gyroHand() {
   let u = G.src === 'device' ? dev.up : motion.up();
   if (calib.C) u = mulMV(calib.C, u);
+  else if (G.src !== 'device' && S.padPitch) u = mulMV(padLevel(), u);   // 平らに置くと盤は奥へ padPitch だけ傾く
   let ux = u[0], uy = u[1];
   const uz = u[2];
   if (S.swap) [ux, uy] = [uy, ux];
@@ -2481,7 +2489,7 @@ function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
   showOverlay();
 }
 function startPlay() {
-  // コントローラーは重力が基準の傾きをそのまま使う（平らにした向きが水平。2026-12-20 に開始時の水平合わせをやめた）。
+  // コントローラーは重力が基準の傾きをそのまま使う（上側を S.padPitch だけ起こした向きが水平。2026-12-20 に開始時の水平合わせをやめた）。
   // iPhone・iPad は今までどおり、始めたときの持ち方を水平にする
   if (!usingPad() && (G.src === 'device' || devLive())) doCalib(true);
   keepAwake(true);
@@ -2556,7 +2564,7 @@ function showOverlay() {
       <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${stageHint(st) ? `<p>${stageHint(st)}</p>` : ''}`;
     if (usingPad()) h += S.input === 'stick'
       ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。<kbd>A</kbd> で開始。</p>`
-      : `<p>コントローラーを<b>平らにする</b>と盤も水平になります（傾きは重力が基準）。<kbd>A</kbd> で開始。</p>`;
+      : `<p>${S.padPitch ? `コントローラーの<b>上側（L・R の側）を ${S.padPitch}° ほど起こして</b>持つと` : 'コントローラーを<b>平らにする</b>と'}盤が水平になります（傾きは重力が基準）。<kbd>A</kbd> で開始。</p>`;
     else if (isTouch && hasOrient) {
       if (devLive()) h += `<p>本体を<b>楽な姿勢で水平に</b>持って「開始」。<br>そのときの持ち方が「水平」になります。</p>`;
       else if (!window.isSecureContext) h += `<p>傾きセンサーは <b>https</b> のページでしか使えません。</p>`;
@@ -2711,7 +2719,10 @@ const SPEC_J = [
 const SPEC_V = [
   { k: 'parallax', label: '奥行きの変化', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '×', note: '傾けたときに視点が回り込む量。1 で「目は部屋に止まり、盤だけが手の中で傾く」見え方。大きいほど壁の上や玉が大きくずれ、穴の奥や下の階をのぞける。0 で変わらない。' },
 ];
-const ALL_SPEC = [...SPEC, ...SPEC_R, ...SPEC_J, ...SPEC_V];
+const SPEC_P = [
+  { k: 'padPitch', label: '水平の基準（上側を起こす角度）', min: 0, max: 60, step: 1, fmt: v => v + '°', note: 'コントローラーの上側（L・R の側）をこの角度だけ起こして持つと盤が水平。平らに置くと盤は奥へこの角度だけ傾く。0° で平らが水平。' },
+];
+const ALL_SPEC = [...SPEC, ...SPEC_R, ...SPEC_J, ...SPEC_V, ...SPEC_P];
 const sliderHtml = s => `<label class="sl"><span>${s.label}</span><output id="o_${s.k}"></output>
     <input type="range" id="s_${s.k}" min="${s.min}" max="${s.max}" step="${s.step}"></label>${s.note ? `<p class="note">${s.note}</p>` : ''}`;
 const PRESETS = {
@@ -2727,8 +2738,9 @@ function buildPanel() {
     <div class="sec">入力</div>
     ${sensorOnly ? '<p class="note">本体の傾きセンサーで操作する。</p>' : `<label class="ck">コントローラー:
       <select id="s_input"><option value="gyro">ジャイロ（傾き）</option><option value="stick">スティック</option></select></label>`}
-    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button>${sensorOnly ? '' : '<button id="pFlat">平らを水平に戻す</button><button id="pReinit">ジャイロを起動し直す</button>'}</div>
-    ${sensorOnly ? '' : '<p class="note">コントローラーは、平らにした向きが盤の水平（重力が基準）。「今の持ち方を水平にする」を押したときだけ、その持ち方が水平になる。</p>'}
+    ${sensorOnly ? '' : SPEC_P.map(sliderHtml).join('')}
+    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button>${sensorOnly ? '' : '<button id="pFlat">基準の角度に戻す</button><button id="pReinit">ジャイロを起動し直す</button>'}</div>
+    ${sensorOnly ? '' : '<p class="note">「今の持ち方を水平にする」を押したときだけ、その持ち方が水平になる（「基準の角度に戻す」で元に戻る）。</p>'}
     <div class="sec">傾きの対応</div>`;
   for (const s of SPEC) h += sliderHtml(s);
   h += `<label class="ck"><input type="checkbox" id="s_circle">斜めも同じ上限（円で制限）</label>
@@ -2777,13 +2789,13 @@ function buildPanel() {
     if (k === 'sound') { sfx.unlock(); sfx.setOn(S.sound); }
     if (k === 'rumble' && !S.rumble) haptics.silence();
     saveSettings(); syncPanel();
-    if (k === 'input' && G.phase === 'ready') showOverlay();
+    if ((k === 'input' || k === 'padPitch') && G.phase === 'ready') showOverlay();
   });
   p.addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.id === 'pClose') closePanel();
     else if (t.id === 'pCalib') { if (!doCalib()) flash(sensorOnly ? '傾きセンサーがまだ動いていません' : 'コントローラー（ジャイロ）がつながっていません'); }
-    else if (t.id === 'pFlat') { calib.C = null; flash('平らにした向きを「水平」に戻しました'); }
+    else if (t.id === 'pFlat') { calib.C = null; flash(`上側を ${S.padPitch}° 起こした向きを「水平」に戻しました`); }
     else if (t.id === 'pReinit') { if (!pad.connected) flash('コントローラーがつながっていません'); else pad.reinit().then(ok => { motion.reset(pad.proto); calib.C = null; flash(ok ? 'ジャイロを起動し直しました' : '起動し直せませんでした'); }); }
     else if (t.id === 'pReset') { Object.assign(S, DEFAULTS); saveSettings(); if (usingPad()) calib.C = null; else if (devLive()) { detectScreenAngle(); doCalib(true); } syncPanel(); flash('初期値に戻しました'); }
     else if (t.id === 'pDevRot') {
