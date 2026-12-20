@@ -43,6 +43,11 @@ kbd{display:inline-block;min-width:1.4em;border:1px solid #566;border-bottom-wid
 #overlay .stages button b{color:var(--acc);margin-right:4px}
 #overlay .stages button small{display:block;color:var(--dim);font-size:11px}
 #overlay .stages button.sel{outline:2px solid var(--acc);background:#3a4258}
+#overlay button.tt{display:block;width:100%;margin-top:6px;text-align:left;padding:7px 11px;line-height:1.35;font-size:13px}
+#overlay button.tt b{color:var(--acc);margin-right:6px}
+#overlay button.tt small{color:var(--dim);font-size:11px;margin-left:8px}
+#overlay button.tt.sel{outline:2px solid var(--acc);background:#3a4258}
+#overlay .big.cd{font-size:72px;line-height:1.1;color:var(--acc)}
 @media (max-width:520px){#overlay .stages,#overlay.sel .stages{grid-template-columns:repeat(2,1fr)}}
 @media (max-height:500px){#overlay.sel .stages{grid-template-columns:repeat(5,1fr);gap:4px}#overlay.sel .stages button{padding:4px 6px;font-size:12px}#overlay.sel .stages button small{display:none}#overlay.sel .keys{display:none}}
 #meter{position:fixed;left:12px;bottom:12px;width:160px;height:160px;pointer-events:none}
@@ -1363,7 +1368,7 @@ function collideSlab(R, y0, y1) {
 
 function startFall(h) {
   ball.mode = 'fall'; ball.t = 0; ball.hx = h.x; ball.hz = h.z; ball.vy = 0; ball.y = BALL_R - ball.sink;
-  G.falls++; sfx.fall(); haptics.fall();
+  G.falls++; ttFail(); sfx.fall(); haptics.fall();
   logEv({ ev: 'fall', stage: G.stageIdx + 1, t: +G.time.toFixed(2), x: +h.x.toFixed(3), z: +h.z.toFixed(3) });
 }
 function startGoal() {
@@ -1388,13 +1393,13 @@ function startOut() {
   v.y += gentle ? 0.05 : 0.45;
   scene.attach(ballMesh);
   ball.mode = 'out'; ball.t = 0; ball.o = { p, v, bounced: 0 };
-  G.falls++; sfx.out(); haptics.out(); flash('場外！');
+  G.falls++; ttFail(); sfx.out(); haptics.out(); flash('場外！');
   logEv({ ev: 'out', stage: G.stageIdx + 1, t: +G.time.toFixed(2), tilt: [Math.round(tilt.x), Math.round(tilt.z)], lift: +(G.lift || 0).toFixed(2) });
 }
 // 動く壁と壁に挟まれた: つぶれてからスタート（チェックポイント）へ戻る
 function startCrush() {
   ball.mode = 'crush'; ball.t = 0; ball.vx = ball.vz = 0;
-  G.falls++; sfx.hit(1.2); haptics.thud(); flash('はさまれた！');
+  G.falls++; ttFail(); sfx.hit(1.2); haptics.thud(); flash('はさまれた！');
   logEv({ ev: 'crush', stage: G.stageIdx + 1, t: +G.time.toFixed(2) });
 }
 function resetChecks() {
@@ -1425,7 +1430,7 @@ function animBall(dt) {
     const k = 1 - Math.exp(-dt * 20);
     ball.x += (ball.hx - ball.x) * k; ball.z += (ball.hz - ball.z) * k;
     ball.vy -= 3.0 * dt; ball.y = Math.max(-0.2, ball.y + ball.vy * dt);
-    if (ball.mode === 'fall' && ball.t > 0.75) respawn(true);
+    if (ball.mode === 'fall' && ball.t > 0.75) afterFail();
     if (ball.mode === 'goal' && ball.t > 0.7) stageClear();
   } else if (ball.mode === 'drop') {
     ball.vy -= 4.0 * dt; ball.y += ball.vy * dt;
@@ -1448,8 +1453,8 @@ function animBall(dt) {
         o.bounced++;
       } else { o.v.y = 0; o.v.x *= 0.97; o.v.z *= 0.97; }
     }
-    if (ball.t > 1.9) respawn(true);
-  } else if (ball.mode === 'crush') { ball.t += dt; if (ball.t > 0.55) respawn(true); }
+    if (ball.t > 1.9) afterFail();
+  } else if (ball.mode === 'crush') { ball.t += dt; if (ball.t > 0.55) afterFail(); }
   else if (ball.mode === 'roll') ball.y = BALL_R + ball.h - ball.sink;
   else if (ball.mode === 'hold') ball.y = BALL_R + ball.h;
 }
@@ -2360,6 +2365,73 @@ const haptics = new Haptics();
 const best = load('tiltmaze.best', {});
 const fmtT = t => t.toFixed(2);
 let stageTimes = [];
+/* ---------- タイムトライアル: 2・5・7・9 面を続けて。失敗（穴・場外・はさまれ）は 2 回まで。
+   始まりと面と面の間はボタンなしで自動（カウントダウン）。最後に合計のプレイ時間（カウントダウン・クリア表示の間は数えない） ---------- */
+const TT_STAGES = [1, 4, 6, 8];   // 2・5・7・9 面（0 始まり）
+const TT_LIVES = 2;               // 失敗してよい回数（3 回目で終わり）
+const TT_BEAT = 0.75;             // カウントダウン 3・2・1 の 1 拍 [秒]
+const TT_GAP = 1.8;               // クリアを見せてから次の面へ移るまで [秒]
+const TT_N = STAGES.length;       // 面選びでのタイムトライアルの位置（最後の面の次）
+const tt = { on: false, k: 0, fails: 0, total: 0, times: [], t: 0, count: 0, newBest: false };
+let ttBest = load('tiltmaze.ttBest', null);
+function ttBegin() {   // 面選びから（iPhone・iPad はセンサーが動いてから）
+  sfx.unlock();
+  if (sensorOnly && !devReady()) {
+    if (!window.isSecureContext) { flash('iPhone・iPad では https のページで開く必要があります'); return; }
+    enableDeviceSensors(() => { if (G.phase === 'select') ttStart(); });
+    return;
+  }
+  ttStart();
+}
+function ttStart() {
+  Object.assign(tt, { on: true, k: 0, fails: 0, total: 0, times: [], newBest: false });
+  closePanel();
+  logEv({ ev: 'tt_start', input: G.src });
+  ttStage();
+}
+function ttStage() {   // tt.k 番目の面を出してカウントダウン
+  const i = TT_STAGES[tt.k];
+  previewStage(i); G.previewed = null;
+  G.phase = 'count'; tt.t = 0; tt.count = 0;
+  keepAwake(true); sfx.roll(0, false); haptics.silence();
+  showOverlay();
+}
+function ttTick(dt) {
+  if ($('#panel').classList.contains('open')) return;   // 設定を開いている間は進めない
+  if (G.phase === 'count') {
+    tt.t += dt;
+    if (tt.t >= 3 * TT_BEAT) { startPlay(); return; }   // startPlay が高い音を鳴らす
+    const c = 3 - Math.floor(tt.t / TT_BEAT);
+    if (c !== tt.count) { tt.count = c; sfx.beep(600); showOverlay(); }
+  } else if (G.phase === 'ttgap') {
+    tt.t += dt;
+    if (tt.t >= TT_GAP) { tt.k++; ttStage(); }
+  }
+}
+function ttFail() { if (tt.on) tt.fails++; }
+// 落ちた・場外・はさまれたの演出のあと: 置き直す。タイムトライアルで失敗が上限を超えたら終わり
+function afterFail() {
+  respawn(true);
+  if (tt.on && tt.fails > TT_LIVES && G.phase === 'play') ttOver();
+}
+function ttCleared() {   // stageClear から（記録は済んでいる）
+  tt.times[tt.k] = { i: G.stageIdx, time: G.time, rec: G.newRec };
+  tt.total += G.time;
+  if (tt.k + 1 >= TT_STAGES.length) {
+    tt.newBest = ttBest == null || tt.total < ttBest;
+    if (tt.newBest) { ttBest = +tt.total.toFixed(2); save('tiltmaze.ttBest', ttBest); }
+    G.phase = 'ttend'; keepAwake(false);
+    logEv({ ev: 'tt_end', total: +tt.total.toFixed(2), fails: tt.fails, times: tt.times.map(x => +x.time.toFixed(2)) });
+  } else { G.phase = 'ttgap'; tt.t = 0; }
+  showOverlay();
+}
+function ttOver() {
+  G.phase = 'ttover'; keepAwake(false); sfx.roll(0, false); haptics.silence();
+  logEv({ ev: 'tt_over', stage: G.stageIdx + 1, k: tt.k, total: +(tt.total + G.time).toFixed(2) });
+  showOverlay();
+}
+// 面選びで選んでいるものを裏に見せる（タイムトライアルなら最初の面）
+function selPreview(i) { const j = i === TT_N ? TT_STAGES[0] : i; previewStage(j); G.previewed = j; }
 
 function previewStage(i) {   // 盤を作って並べるだけ（面選びの画面の裏に見せる）
   G.stageIdx = i; G.stage = parseStage(STAGES[i]);
@@ -2389,8 +2461,9 @@ function quickStart(i) {
   enableDeviceSensors(() => { if (G.phase === 'ready' && G.stageIdx === i) startNow(); });
 }
 function openSelect() {
-  G.phase = 'select'; G.sel = G.stageIdx || 0; keepAwake(false); sfx.roll(0, false); haptics.silence(); closePanel();
-  previewStage(G.sel); G.previewed = G.sel;
+  G.sel = tt.on ? TT_N : G.stageIdx || 0; tt.on = false;
+  G.phase = 'select'; keepAwake(false); sfx.roll(0, false); haptics.silence(); closePanel();
+  selPreview(G.sel);
   showOverlay();
 }
 let selPrevT = 0;
@@ -2401,10 +2474,10 @@ function gridCols() {
   const top = bs[0].offsetTop; return Math.max(1, bs.filter(b => b.offsetTop === top).length);
 }
 function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
-  const n = STAGES.length, j = clamp(G.sel + d, 0, n - 1);
+  const j = clamp(G.sel + d, 0, TT_N);   // 最後の面の次がタイムトライアル
   if (j === G.sel) return;
   G.sel = j; sfx.beep(520);
-  previewStage(j); G.previewed = j;
+  selPreview(j);
   showOverlay();
 }
 function startPlay() {
@@ -2434,8 +2507,9 @@ function stageClear() {
   const k = String(G.stageIdx), prev = best[k];
   G.newRec = prev == null || G.time < prev;
   if (G.newRec) { best[k] = +G.time.toFixed(2); save('tiltmaze.best', best); }
-  stageTimes[G.stageIdx] = { time: G.time, falls: G.falls };
-  logEv({ ev: 'clear', stage: G.stageIdx + 1, time: +G.time.toFixed(2), falls: G.falls, input: G.src, settings: { ...S } });
+  if (!tt.on) stageTimes[G.stageIdx] = { time: G.time, falls: G.falls };
+  logEv({ ev: 'clear', stage: G.stageIdx + 1, time: +G.time.toFixed(2), falls: G.falls, input: G.src, tt: tt.on, settings: { ...S } });
+  if (tt.on) { ttCleared(); return; }
   showOverlay();
 }
 function nextStage() {
@@ -2445,8 +2519,10 @@ function nextStage() {
 
 function act(a) {
   if (a === 'select') { openSelect(); return; }
+  if (tt.on && a === 'retry') { if (G.phase === 'pause' || G.phase === 'ttend' || G.phase === 'ttover') ttStart(); return; }   // プレイ中の −・R では最初に戻らない
   switch (G.phase) {
-    case 'select': if (a === 'a') quickStart(G.sel); break;
+    case 'select': if (a === 'a') { if (G.sel === TT_N) ttBegin(); else quickStart(G.sel); } break;
+    case 'ttend': case 'ttover': if (a === 'a') ttStart(); else if (a === 'b') openSelect(); break;
     case 'ready': if (a === 'a') startPlay(); else if (a === 'b') openSelect(); else if (a === 'recal') doCalib(); break;
     case 'play': if (a === 'a' || a === 'b') jump('button'); else if (a === 'pause') pause(); else if (a === 'recal') doCalib(); else if (a === 'retry') retry(); break;
     case 'pause': if (a === 'pause' || a === 'a' || a === 'b') resume(); else if (a === 'retry') retry(); else if (a === 'recal') doCalib(); break;
@@ -2474,7 +2550,7 @@ function showOverlay() {
     h = `<h2>Gravity in Hand</h2><p>遊ぶ面を選んでください</p><div class="stages">` + STAGES.map((sd, i) => {
       const bb = best[String(i)];
       return `<button data-stage="${i}" class="${i === G.sel ? 'sel' : ''}"><b>${i + 1}</b>${sd.name}<small>${bb != null ? `ベスト ${fmtT(bb)} 秒` : '&nbsp;'}</small></button>`;
-    }).join('') + `</div>`;
+    }).join('') + `</div><button data-tt="1" class="tt${G.sel === TT_N ? ' sel' : ''}"><b>タイムトライアル</b>${TT_STAGES.map(i => i + 1).join('・')} 面を続けて／失敗は ${TT_LIVES} 回まで<small>${ttBest != null ? `ベスト 合計 ${fmtT(ttBest)} 秒` : ''}</small></button>`;
   } else if (G.phase === 'ready') {
     h = `<h2>STAGE ${n} / ${N}　${st.name}</h2>
       <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${stageHint(st) ? `<p>${stageHint(st)}</p>` : ''}`;
@@ -2497,7 +2573,7 @@ function showOverlay() {
       : `<div class="btns"><button class="primary" data-act="a">開始</button><button data-act="select">面を選ぶ</button></div>`;
   } else if (G.phase === 'pause') {
     h = `<h2>一時停止</h2><p>傾きは無視しています。</p>
-      <div class="btns"><button class="primary" data-act="a">再開</button><button data-act="retry">やり直し</button><button data-act="select">面を選ぶ</button><button data-open="settings">設定</button>${!usingPad() && devLive() ? '<button data-act="recal">水平を合わせ直す</button>' : ''}</div>`;
+      <div class="btns"><button class="primary" data-act="a">再開</button><button data-act="retry">${tt.on ? '最初からやり直す' : 'やり直し'}</button><button data-act="select">${tt.on ? 'やめる（面を選ぶ）' : '面を選ぶ'}</button><button data-open="settings">設定</button>${!usingPad() && devLive() ? '<button data-act="recal">水平を合わせ直す</button>' : ''}</div>`;
   } else if (G.phase === 'clear') {
     h = `<h2>STAGE ${n} クリア！</h2><div class="big">${fmtT(G.time)} 秒</div>
       <p>落下 ${G.falls} 回　${G.newRec ? '<span class="rec">ベスト更新</span>' : `ベスト ${fmtT(b)} 秒`}</p>
@@ -2508,7 +2584,24 @@ function showOverlay() {
     h = `<h2>全ステージクリア</h2><div class="big">${fmtT(tot)} 秒</div><p>${rows}</p><p>落下 合計 ${fl} 回</p>
       <div class="btns"><button class="primary" data-act="select">面を選ぶ</button><button data-act="b">最後の面をもう一度</button></div>`;
   }
-  if (h) h += `<div class="keys">${keysHelp()}</div>`;
+  const TN = TT_STAGES.length, ttLeft = `失敗 ${tt.fails} / ${TT_LIVES}`;
+  if (G.phase === 'count') {
+    h = `<h2>タイムトライアル　${tt.k + 1} / ${TN}</h2><p>STAGE ${n}　${st.name}</p><div class="big cd">${tt.count || 3}</div>
+      <p>${tt.k ? `合計 ${fmtT(tt.total)} 秒　` : ''}${ttLeft}</p>`;
+  } else if (G.phase === 'ttgap') {
+    h = `<h2>STAGE ${n} クリア</h2><div class="big">${fmtT(G.time)} 秒</div>
+      <p>合計 ${fmtT(tt.total)} 秒　${ttLeft}</p><p>次は STAGE ${TT_STAGES[tt.k + 1] + 1}　${STAGES[TT_STAGES[tt.k + 1]].name}</p>`;
+  } else if (G.phase === 'ttend') {
+    const rows = tt.times.map(x => `STAGE ${x.i + 1}　${STAGES[x.i].name}　${fmtT(x.time)} 秒`).join('<br>');
+    h = `<h2>タイムトライアル 完走！</h2><p>合計のプレイ時間</p><div class="big">${fmtT(tt.total)} 秒</div><p>${rows}</p>
+      <p>失敗 ${tt.fails} 回　${tt.newBest ? '<span class="rec">ベスト更新</span>' : `ベスト ${fmtT(ttBest)} 秒`}</p>
+      <div class="btns"><button class="primary" data-act="a">もう一度</button><button data-act="select">面を選ぶ</button></div>`;
+  } else if (G.phase === 'ttover') {
+    h = `<h2>タイムトライアル 終了</h2><p>失敗が ${TT_LIVES + 1} 回になりました（${tt.k + 1} / ${TN} 面目・STAGE ${n}）</p>
+      <p>ここまで ${fmtT(tt.total + G.time)} 秒</p>
+      <div class="btns"><button class="primary" data-act="a">もう一度</button><button data-act="select">面を選ぶ</button></div>`;
+  }
+  if (h && !['count', 'ttgap', 'ttend', 'ttover'].includes(G.phase)) h += `<div class="keys">${keysHelp()}</div>`;   // タイムトライアルの画面は自動で進む・ボタンで選ぶ
   o.innerHTML = h; o.hidden = !h;
   o.classList.toggle('sel', G.phase === 'select');
 }
@@ -2516,15 +2609,17 @@ $('#overlay').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
   sfx.unlock();
   if (t.dataset.sensor) { enableDeviceSensors(sensorOnly ? () => { if (G.phase === 'ready') startNow(); } : null); return; }
+  if (t.dataset.tt) { ttBegin(); return; }
   if (t.dataset.stage) { quickStart(+t.dataset.stage); return; }
   if (t.dataset.act) act(t.dataset.act);
   if (t.dataset.open === 'settings') openPanel();
 });
 
 $('#overlay').addEventListener('pointerover', e => {
-  const t = e.target.closest && e.target.closest('button[data-stage]');
+  const t = e.target.closest && e.target.closest('button[data-stage], button[data-tt]');
   if (!t || G.phase !== 'select') return;
-  const i = +t.dataset.stage; if (i !== G.sel) { G.sel = i; previewStage(i); G.previewed = i; for (const bt of $('#overlay').querySelectorAll('button[data-stage]')) bt.classList.toggle('sel', +bt.dataset.stage === i); }
+  const idx = b => (b.dataset.tt ? TT_N : +b.dataset.stage), i = idx(t);
+  if (i !== G.sel) { G.sel = i; selPreview(i); for (const bt of $('#overlay').querySelectorAll('button[data-stage], button[data-tt]')) bt.classList.toggle('sel', idx(bt) === i); }
 });
 
 let toastT = 0;
@@ -2537,6 +2632,13 @@ function updateHud() {
   $('#hTime').hidden = sel; $('#hSub').hidden = sel; meter.hidden = sel;
   const bs = $('#btnSelect'), bsHide = !isTouch || sel;   // iPhone・iPad はキーがないので、いつでも面選びへ戻れるボタンを出す
   if (bs.hidden !== bsHide) bs.hidden = bsHide;
+  if (tt.on && !sel) {   // タイムトライアル: 合計の時間と失敗の数
+    const cur = G.phase === 'play' || G.phase === 'pause' || G.phase === 'ttover' ? G.time : 0;
+    $('#hStage').textContent = `タイムトライアル ${tt.k + 1}/${TT_STAGES.length}　STAGE ${G.stageIdx + 1}　${G.stage.name}`;
+    $('#hTime').textContent = fmtT(tt.total + cur);
+    $('#hSub').textContent = `失敗 ${tt.fails} / ${TT_LIVES}` + (ttBest != null ? `　ベスト 合計 ${fmtT(ttBest)}` : '');
+    return;
+  }
   $('#hStage').textContent = sel ? '面を選ぶ' : `STAGE ${G.stageIdx + 1}　${G.stage.name}`;
   $('#hTime').textContent = fmtT(G.time);
   const b = best[String(G.stageIdx)];
@@ -2730,6 +2832,7 @@ motion.onNear = dev.onNear = v => { if (S.jump && G.phase === 'play') logEv({ ev
 $('#gl').addEventListener('pointerdown', () => {
   sfx.unlock();
   if (G.phase === 'pause' || G.phase === 'select') return;
+  if (G.phase === 'count' || G.phase === 'ttgap' || G.phase === 'ttend' || G.phase === 'ttover') return;   // タイムトライアルは自動で進む。結果はボタンで
   if (G.phase === 'ready' && !usingPad() && isTouch && hasOrient && !devLive() && (window.isSecureContext || sensorOnly)) return;   // まずセンサーのボタンを押してもらう
   if (sensorOnly && G.phase === 'play') return;   // iPhone・iPad: 跳ぶのは本体を上に振ったときだけ
   act('a');
@@ -2790,6 +2893,7 @@ function tickLogic(dt) {
   animBall(dt);
   spinBall(dt);
   if (G.phase === 'play') G.time += dt;
+  if (tt.on) ttTick(dt);
   G.jumpCool = Math.max(0, G.jumpCool - dt);
   G.shake = Math.max(0, (G.shake || 0) - dt);
   hitCool -= dt;
@@ -2816,7 +2920,7 @@ requestAnimationFrame(frame);
    __tm.G.forceTarget = {x, z}   入力の代わりに目標の傾き（度）を与える
    __tm.feedUp([ux,uy,uz], n)    本体座標の「上」方向を持つ偽の IMU サンプルを n 個流す */
 window.__tm = {
-  S, G, ball, tilt, target, handRaw, motion, calib, pad, dev, STAGES, parseStage, gotoStage, previewStage, openSelect, act, shape,
+  S, G, ball, tilt, target, handRaw, motion, calib, pad, dev, STAGES, parseStage, gotoStage, previewStage, openSelect, act, shape, tt,
   haptics, encodeSide, AMP_TAB, jump, camera, resize, ballMesh, sfx, blob,
   // 本体座標の「上」u を保ったまま、上下方向の加速度 lin[G] を n サンプルずつ流す: [[lin, n], ...]
   feedLin(u, prof) {
