@@ -162,7 +162,7 @@ const CELL = 0.05;        // マップ1マス
 const BALL_R = 0.02;
 const HOLE_R = 0.03;
 const GOAL_R = 0.034;
-const WALL_H = 0.08;        // 壁・仕切りの高さ（2026-11-30 に 0.082 → 0.041、2026-12-03 に 0.08 へ戻す）。ジャンプでは越えられない（JUMP_CEIL）
+const WALL_H = 0.042;       // 壁・仕切り・外枠の高さ（2026-11-30 に 0.082 → 0.041、12-03 に 0.08、12-20 に半分の 0.042）。玉の直径 0.04 より少し高い。ジャンプでは越えられない（JUMP_CEIL）
 const G_BASE = 1.6;       // 重力 [単位/s²]。g/r = 80（SMB ≈71、Marble Blast 100 の間。転がり慣性 5/7 を含めた値）
 const STEP = 1 / 240;     // 固定ステップ
 const RESTITUTION = 0.5;  // 壁の反発（SMB 0.5）
@@ -1440,10 +1440,11 @@ function jump(src, v = 0) {
   if (ball.h > groundAt(G.stage) + 0.001) return false;   // 宙にいる間は跳べない（壁の上・シーソーの上からは跳べる）
   if ((inTunnel(G.stage) || underDeck(G.stage)) && ball.h < WALL_H) return false;   // トンネルの中・上の階の床板の下は天井がある
   const strength = src === 'flick' ? clamp((v - S.jumpTh) / (S.jumpTh * 1.2), 0, 1) : 1;
-  const H = Math.min(JUMP_MAX, JUMP_H * S.jumpH * (0.7 + 0.3 * strength));   // 強く振るほど高く
+  const H = Math.min(JUMP_MAX, JUMP_CEIL - 0.002, JUMP_H * S.jumpH * (0.7 + 0.3 * strength));   // 強く振るほど高く。頂点は壁の上端より下（見えない天井で止まらない放物線）
   const gn = Math.max(0.3, Math.cos(tilt.x * D2R) * Math.cos(tilt.z * D2R)) * G_BASE * S.grav;
   ball.vh = Math.sqrt(2 * gn * H); ball.h += 1e-6; ball.sink = 0;
-  ball.jumpTop = (G.stage.deckRects.length && ball.h >= DECK_TOP - BALL_R - 0.001 ? DECK_TOP : 0) + JUMP_CEIL;
+  // 上がれる高さ: その階の床から JUMP_CEIL（壁の間を近道できない）。シーソーの上など床より高い所からは、そこから H まで
+  ball.jumpTop = Math.max((G.stage.deckRects.length && ball.h >= DECK_TOP - BALL_R - 0.001 ? DECK_TOP : 0) + JUMP_CEIL, ball.h + H);
   G.jumpCool = 0.2;
   sfx.jump(); haptics.jump();
   logEv({ ev: 'jump', src, v: +v.toFixed(2), th: S.jumpTh, H: +H.toFixed(3) });
@@ -1552,7 +1553,8 @@ function vnT(x, y, px, py) {   // 値ノイズ（px × py 周期で繰り返す�
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-const PLANK_W = 0.15;        // はぎ合わせた板1枚の幅
+const WOOD_SCALE = 0.6;      // 木目の大きさの倍率（2026-12-20 に 1 → 0.6）。盤の板の幅・年輪・壁の柾目をまとめて縮める
+const PLANK_W = 0.15;        // はぎ合わせた板1枚の幅（WOOD_SCALE を掛ける前。実寸は 9cm）
 const WOOD_PPM = 1400;       // 盤面テクスチャの解像度（画素/m）→ 1680 × 1260
 const EARLY = [222, 174, 120], LATE = [152, 92, 46];    // 早材（明るい）・晩材（濃い）
 const PLANKS = Array.from({ length: 12 }, (_, p) => {
@@ -1570,6 +1572,7 @@ const PLANKS = Array.from({ length: 12 }, (_, p) => {
 const _w = new Float32Array(6);
 // 盤の材の色。X: 左端から、Y: 奥端から、s: 上面からの深さ（m）。返り値 [r, g, b, 晩材の度合い, 繊維, 継ぎ目までの距離]
 function woodAt(X, Y, s, boardW) {
+  X /= WOOD_SCALE; Y /= WOOD_SCALE; s /= WOOD_SCALE; boardW /= WOOD_SCALE;   // 木目の大きさ（模様だけを縮める。継ぎ目の太さは実寸のまま）
   const p = Math.max(0, Math.floor(Y / PLANK_W)), P = PLANKS[p % PLANKS.length];
   const yy = Y - (p + 0.5) * PLANK_W - P.cy, dd = P.d0 + P.k * (X - boardW / 2) - s;
   const warp = (vn2(X * 5 + P.ph * 20, Y * 5) - 0.5) * 0.014 + (vn2(X * 22, Y * 22 + P.ph * 20) - 0.5) * 0.004;
@@ -1580,7 +1583,7 @@ function woodAt(X, Y, s, boardW) {
   _w[0] = (EARLY[0] + (LATE[0] - EARLY[0]) * a) * m * (1 + P.hue);
   _w[1] = (EARLY[1] + (LATE[1] - EARLY[1]) * a) * m;
   _w[2] = (EARLY[2] + (LATE[2] - EARLY[2]) * a) * m * (1 - P.hue);
-  _w[3] = lw; _w[4] = fib; _w[5] = Math.min(Y - p * PLANK_W, (p + 1) * PLANK_W - Y);
+  _w[3] = lw; _w[4] = fib; _w[5] = Math.min(Y - p * PLANK_W, (p + 1) * PLANK_W - Y) * WOOD_SCALE;   // 継ぎ目までの距離は実寸 [m]
   return _w;
 }
 const newCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
@@ -1644,8 +1647,8 @@ function boardWood(width, depth) {
   return woodCache;
 }
 
-// 壁の材（まっすぐな柾目。繰り返し貼れるタイル、0.3m 四方）
-const WALL_TEX_M = 0.3;
+// 壁の材（まっすぐな柾目。繰り返し貼れるタイル、0.3m × WOOD_SCALE 四方）
+const WALL_TEX_M = 0.3 * WOOD_SCALE;
 let wallWoodCache = null;
 function wallWood() {
   if (wallWoodCache) return wallWoodCache;
@@ -2733,7 +2736,7 @@ const SPEC_R = [
 ];
 const SPEC_J = [
   { k: 'jumpTh', label: '振り上げのしきい値', min: 0.2, max: 1.5, step: 0.05, fmt: v => v.toFixed(2) + ' m/s', note: '小さいほど軽く振るだけで跳ぶ。左下の縦棒（上へ振った速さ）が黄色い線を超えると跳ぶ。傾けただけで跳ぶなら大きく。' },
-  { k: 'jumpH', label: '跳ぶ高さ', min: 0.5, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '強く振るほど少し高く跳ぶ。壁は越えられない高さに抑えている。' },
+  { k: 'jumpH', label: '跳ぶ高さ', min: 0.5, max: 1.2, step: 0.05, fmt: v => v.toFixed(2) + '×', note: '強く振るほど少し高く跳ぶ。ただし壁を越えられない高さで頭打ち。' },
 ];
 const SPEC_V = [
   { k: 'parallax', label: '奥行きの変化', min: 0, max: 3, step: 0.1, fmt: v => v.toFixed(1) + '×', note: '傾けたときに視点が回り込む量。1 で「目は部屋に止まり、盤だけが手の中で傾く」見え方。大きいほど壁の上や玉が大きくずれ、穴の奥や下の階をのぞける。0 で変わらない。' },
