@@ -899,6 +899,8 @@ class Motion {
     const m = Math.hypot(sx, sy, sz) || 1;
     return [sx / m, sy / m, sz / m];
   }
+  // いまの回転の速さ [°/秒]（零点を引いたジャイロの値をならしたもの）。水平を測るとき、動かしている最中かを見る
+  spin() { const e = this.ema, b = this.bias; return e ? Math.hypot(e[0] - b[0], e[1] - b[1], e[2] - b[2]) : 0; }
   tickRate() { this.rate = this._cnt; this._cnt = 0; }
 }
 
@@ -1114,11 +1116,14 @@ function inputSource() {
   return 'mouse';
 }
 
-function updateTarget() {
+function updateTarget(dt = 0) {
   const src = inputSource();
   G.src = src;
-  // スタート画面が出たとき（G.needLevel）と、まだ水平が決まっていないとき（つないだ直後など）は、今の持ち方を水平にする
-  if (src === 'gyro' && S.padLevel !== 'fixed' && (G.needLevel || !calib.C) && levelPad()) G.needLevel = false;
+  // スタート画面が出たとき（G.needLevel）と、まだ水平が決まっていないとき（つないだ直後など）は、持ち方を何回か測って平均を水平にする
+  if (src === 'gyro' && S.padLevel !== 'fixed') {
+    if (G.needLevel || (!calib.C && !lv.on)) { startLevel(false); G.needLevel = false; }
+    if (lv.on) stepLevel(dt);
+  }
   let t = { x: 0, z: 0 };
   if (src === 'gyro' || src === 'device') { gyroHand(); t = shape(handRaw.x, handRaw.z); }
   else if (src === 'stick') {
@@ -1136,18 +1141,43 @@ function updateTarget() {
 }
 
 // スタート画面で構えた持ち方を「水平」にする（S.padLevel = 'start'。設定には残さない）。
-// 直近 約0.2 秒の平均の「上」を (0,0,1) に回す回転を calib.C に入れる。ジャイロの値が届いていなければ false（届いたところで updateTarget が合わせる）
-function levelPad() {
-  if (!pad.connected || !motion.ready || S.input !== 'gyro' || S.padLevel === 'fixed') return false;
-  const u = motion.avgUp(40); if (!u) return false;
-  calib.C = rotToZ(u);
-  return true;
+// 画面が出たときから LV_DT 秒おきに LV_N 回、直近 約0.1 秒の平均の「上」を測り、その平均を (0,0,1) に回す回転を calib.C に入れる
+// （測るたびに、そこまでの平均で入れ直す）。速く動かしている間（LV_MOVE °/秒 超）は測らずに待つ（LV_WAIT 秒たったら構わず測る。水平がまだ無いときも待たない）。
+// 開始したら（スタート画面の外では）それまでの平均のまま止める。まだ 1 回も測っていなければ、その場で 1 回（約0.2 秒の平均）だけ測る。
+// 時間は tickLogic の dt で数える（__tm.run の早送りでも進む）
+const LV_N = 6, LV_DT = 0.25, LV_MOVE = 25, LV_WAIT = 3;
+const lv = { on: false, say: false, t: 0, next: 0, n: 0, s: [0, 0, 0] };
+function startLevel(say) { Object.assign(lv, { on: true, say, t: 0, next: 0, n: 0, s: [0, 0, 0] }); lvShow(); }
+function stepLevel(dt) {
+  lv.t += dt;
+  const pre = G.phase === 'ready' || G.phase === 'count';
+  if (!pre && lv.n) return endLevel();
+  if (lv.t < lv.next) return;
+  if (pre && calib.C && lv.t < LV_WAIT && motion.spin() > LV_MOVE) return;
+  const u = motion.avgUp(pre ? 20 : 40); if (!u) return;
+  for (let k = 0; k < 3; k++) lv.s[k] += u[k];
+  lv.n++; lv.next = lv.t + LV_DT;
+  const m = Math.hypot(lv.s[0], lv.s[1], lv.s[2]) || 1;
+  calib.C = rotToZ(lv.s.map(v => v / m));
+  if (!pre || lv.n >= LV_N) endLevel(); else lvShow();
 }
+function endLevel() {
+  lv.on = false; lvShow();
+  if (lv.say) flash(lv.n > 1 ? `今の持ち方を「水平」にしました（${lv.n} 回測った平均）` : '今の持ち方を「水平」にしました');
+}
+// スタート画面の「測っています ●●○○○○」
+function lvText() {
+  if (!usingPad() || S.input !== 'gyro' || S.padLevel === 'fixed') return '';
+  const n = G.needLevel ? 0 : lv.n;
+  return lv.on || G.needLevel ? `（測っています ${'●'.repeat(n)}${'○'.repeat(Math.max(0, LV_N - n))}）` : n ? `（${n} 回測った平均）` : '';
+}
+function lvShow() { const e = $('#lvProg'); if (e) e.textContent = lvText(); }
 function doCalib(quiet = false) {
   let u = null;
   if (pad.connected && motion.ready && S.padLevel !== 'fixed') {
-    if (!levelPad()) return false;
-    if (!quiet) flash('今の持ち方を「水平」にしました');
+    // スタート画面ではそこから LV_N 回測って平均（測り終えたら知らせる）。プレイ中などはその場で 1 回
+    if (S.input !== 'gyro') return false;
+    startLevel(!quiet); stepLevel(0);
     return true;
   }
   if (pad.connected && motion.ready) {
@@ -2885,7 +2915,7 @@ function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
   showOverlay();
 }
 function startPlay() {
-  // コントローラーの水平は、スタート画面が出たときに決めてある（S.padLevel = 'fixed' なら重力が基準の決まった角度）。開始で合わせ直さない（見えている傾きのまま玉を放す）。
+  // コントローラーの水平は、スタート画面で何回か測った平均で決めてある（測り終える前に始めたら、そこまでの平均。S.padLevel = 'fixed' なら重力が基準の決まった角度）。開始で合わせ直さない（見えている傾きのまま玉を放す）。
   // iPhone・iPad は今までどおり、始めたときの持ち方を水平にする
   if (!usingPad() && (G.src === 'device' || devLive())) doCalib(true);
   keepAwake(true);
@@ -2941,7 +2971,7 @@ function keysHelp() {
   if (G.phase === 'select') return usingPad() ? '十字キー/スティックで選ぶ　<kbd>A</kbd> 決定' : isTouch ? '面をタップして選ぶ' : 'クリック、または <kbd>↑↓←→</kbd> で選んで <kbd>Space</kbd>';
   if (sensorOnly) return '<b>本体を傾けて</b>玉を転がす　<b>上に振る</b>: ジャンプ　画面をタップ: 開始・次へ　右上の「設定」: 一時停止';
   if (!usingPad() && isTouch) return '画面をタップ: 開始・次へ・ジャンプ　<b>上に振る</b>: ジャンプ　右上の「設定」: 一時停止';
-  if (G.phase === 'ready' && usingPad()) return '<kbd>A</kbd> 開始　<kbd>B</kbd> 面を選ぶ' + (S.input === 'gyro' && S.padLevel !== 'fixed' ? '　<kbd>L</kbd>・<kbd>R</kbd> 今の持ち方を水平にし直す' : '');
+  if (G.phase === 'ready' && usingPad()) return '<kbd>A</kbd> 開始　<kbd>B</kbd> 面を選ぶ' + (S.input === 'gyro' && S.padLevel !== 'fixed' ? '　<kbd>L</kbd>・<kbd>R</kbd> 水平を測り直す' : '');
   return usingPad()
     ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
     : 'クリック/<kbd>Space</kbd> 開始・次へ・ジャンプ　<kbd>↑↓←→</kbd> でも傾く　<kbd>Esc</kbd> 一時停止　<kbd>R</kbd> やり直し';
@@ -2963,7 +2993,7 @@ function showOverlay() {
     if (usingPad()) h += S.input === 'stick'
       ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。${held}</p>`
       : S.padLevel !== 'fixed'
-      ? `<p>いま<b>構えている持ち方が「水平」</b>です。盤がコントローラーに合わせて傾き、${held}</p>`
+      ? `<p>構えている持ち方を<b>${LV_N} 回測った平均が「水平」</b>です<span id="lvProg">${lvText()}</span>。盤がコントローラーに合わせて傾き、${held}</p>`
       : `<p>${S.padPitch ? `コントローラーの<b>上側（L・R の側）を ${S.padPitch}° ほど起こして</b>持つと` : 'コントローラーを<b>平らにする</b>と'}盤が水平になります（傾きは重力が基準）。${held}</p>`;
     else if (isTouch && hasOrient) {
       if (devLive()) h += `<p>本体を<b>楽な姿勢で水平に</b>持って「開始」。<br>そのときの持ち方が「水平」になります。</p>`;
@@ -3056,7 +3086,7 @@ function updateHud() {
 let lastStatus = '';
 function updateStatus() {
   let s;
-  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && calib.C ? '（スタート画面で構えた持ち方が水平）' : ''}`;
+  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && calib.C ? '（スタート画面で測った持ち方の平均が水平）' : ''}`;
   else if (G.src === 'device') s = `<b>本体の傾き</b> ${dev.rate}/秒｜画面の向き ${dev.angle}°${!calib.C ? '（水平未設定）' : ''}`;
   else if (isTouch && hasOrient) s = dev.denied ? '傾きセンサーが使えません' : '傾きセンサー未使用';
   else if (!pad.supported) s = 'WebHID 非対応のブラウザ（Mac の Chrome / Edge で開く）｜<b>マウス</b>で操作';
@@ -3242,7 +3272,7 @@ function syncPanel() {
   if (pr) pr.hidden = !fixed;
   if (pn) pn.textContent = fixed
     ? 'コントローラーをどの向きに持ったときに盤を水平にするか。傾きは重力が基準なので、決めた向きはずっと変わらない（設定に残る）。「今の持ち方を水平にする」は、そのときの持ち方を下の前後・左右に入れる。あとは 0.5° ずつ微調整できる。'
-    : '面のスタート画面（タイムトライアルは最初のカウントダウン）が出たときの持ち方を「水平」にする。スタート画面では盤がコントローラーに合わせて傾き、L・R で水平を合わせ直せる。「今の持ち方を水平にする」は、次のスタート画面まで今の持ち方を水平にする。';
+    : `面のスタート画面（タイムトライアルは最初のカウントダウン）が出てから ${LV_DT} 秒おきに ${LV_N} 回コントローラーの持ち方を測り、その平均を「水平」にする（速く動かしている間は測らずに待つ）。スタート画面では盤がコントローラーに合わせて傾き、L・R で測り直せる。「今の持ち方を水平にする」は、次のスタート画面まで今の持ち方を水平にする（スタート画面では同じく ${LV_N} 回測る）。`;
   const rm = $('#s_rumbleMode'); if (rm) rm.value = S.rumbleMode;
   const ro = $('#rollOpts'); if (ro) ro.hidden = !S.rumbleRoll;
   const dvo = $('#devOrient');
@@ -3340,7 +3370,7 @@ function logEv(o) { if (G.noLog || !canLog) return; try { fetch('/log', { method
 let acc = 0, lastNow = performance.now(), hitCool = 0;
 function tickLogic(dt) {
   pollPad();
-  updateTarget();
+  updateTarget(dt);
   acc += dt;
   while (acc >= STEP) { physStep(STEP); acc -= STEP; }
   animBall(dt);
@@ -3374,7 +3404,7 @@ requestAnimationFrame(frame);
    __tm.feedUp([ux,uy,uz], n)    本体座標の「上」方向を持つ偽の IMU サンプルを n 個流す */
 window.__tm = {
   S, G, ball, tilt, target, handRaw, motion, calib, pad, dev, STAGES, parseStage, gotoStage, previewStage, openSelect, act, shape, tt,
-  haptics, encodeSide, AMP_TAB, jump, camera, resize, ballMesh, sfx, blob, projBase,
+  haptics, encodeSide, AMP_TAB, jump, camera, resize, ballMesh, sfx, blob, projBase, lv,
   // 本体座標の「上」u を保ったまま、上下方向の加速度 lin[G] を n サンプルずつ流す: [[lin, n], ...]
   feedLin(u, prof) {
     const m = Math.hypot(...u), b = u.map(v => v / m), M = motion.M;
