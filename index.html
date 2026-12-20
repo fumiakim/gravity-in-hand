@@ -274,8 +274,8 @@ const STAGES = [
   // T トンネル（屋根つきの通路。中では玉が見えない）。シーソーと動く壁はマス目の範囲で指定する
   { name: 'ふちなし', hint: '<b>まわりに壁がない</b>。端から転がり出ると場外。', map: [
     '........................',
-    '.S......................',
     '........................',
+    '....S...................',
     '......########..........',
     '...o.........#......o...',
     '.............#..........',
@@ -1128,7 +1128,7 @@ function updateTarget() {
   } else if (src === 'keys') { const k = keyTilt() || { nx: 0, ny: 0 }; t = direct(k.nx, k.ny); }
   else if (src === 'mouse') t = direct(mouse.nx, mouse.ny);
   if (G.forceTarget) t = { ...G.forceTarget };
-  // プレイ中のほか、スタート画面（準備・カウントダウン）でもコントローラーに合わせて盤を傾ける（玉は開始まで留め具で押さえておく）。
+  // プレイ中のほか、スタート画面（準備・カウントダウン）でもコントローラーに合わせて盤を傾ける（玉は開始までパイプで囲んで押さえておく）。
   // それ以外の画面では傾きを無視（盤は水平へ戻る）
   const preview = (G.phase === 'ready' || G.phase === 'count') && (src === 'gyro' || src === 'stick');
   if (G.phase !== 'play' && !preview) t = { x: 0, z: 0 };
@@ -1994,43 +1994,33 @@ function updateBlob() {
   blob.visible = blob.material.opacity > 0.01;
 }
 
-/* ---- 玉の留め具: スタートまで玉を押さえておく真鍮の爪 ----
-   面選びの見本・準備画面・カウントダウンでは、盤から 4 本の爪が立ち上がって玉の肩をつかむ（盤が傾いても玉は動かない）。
-   開始で爪が外へ開いて盤に沈む。爪は斜め 4 方向（隣のマスの壁に当たらない）。座標は盤のもの */
+/* ---- 玉の留め具: スタートまで玉を囲んで押さえておくパイプ ----
+   面選びの見本・準備画面・カウントダウンでは、玉のまわりの細い溝から真鍮のパイプが下からせり出して玉を囲む（盤が傾いても玉は動かない）。
+   開始でパイプが盤の中へ引っ込み、玉が転がり出す。溝はスタート地点に残る。座標は盤のもの。
+   外径 24.2 mm の半分がマスの半分（25 mm）より小さいので、隣のマスの壁には当たらない */
+const HOLD_RI = 0.0212, HOLD_RO = 0.0242, HOLD_H = 0.03, HOLD_L = HOLD_H + 0.014;   // パイプの内半径・外半径・せり出す高さ・長さ（せり出しきっても下端は盤の中）
 const holder = (() => {
-  const grp = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.85, roughness: 0.32, envMapIntensity: 1.2, transparent: true });
-  // 爪の形（玉の中心の軸からの距離 r と、玉の下端からの高さ y）: 根元の輪から外へふくらんで立ち上がり、上で玉の肩をつかむ
-  const R0 = 0.021, prof = [[R0, -0.003], [0.0238, 0.005], [0.0262, 0.0145], [0.0248, 0.0235], [0.0187, 0.0302]];
-  const clawGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(prof.map(([r, y]) => new THREE.Vector3(r - R0, y, 0))), 24, 0.0015, 8, false);
-  const tipGeo = new THREE.SphereGeometry(0.0017, 12, 8);
-  const claws = [];
-  for (let i = 0; i < 4; i++) {
-    const pivot = new THREE.Group(); pivot.rotation.y = Math.PI / 4 + i * Math.PI / 2;
-    const arm = new THREE.Group(); arm.position.x = R0;   // 根元を軸に外へ開く
-    const tube = new THREE.Mesh(clawGeo, mat), tip = new THREE.Mesh(tipGeo, mat);
-    tip.position.set(prof[4][0] - R0, prof[4][1], 0);
-    tube.castShadow = tip.castShadow = true;
-    arm.add(tube, tip); pivot.add(arm); grp.add(pivot); claws.push(arm);
-  }
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(R0, 0.0013, 8, 48), mat);
-  ring.rotation.x = Math.PI / 2; ring.position.y = 0.0005; ring.castShadow = true;
-  grp.add(ring);
-  grp.visible = false; board.add(grp);
-  return { grp, claws, mat, k: 0 };
+  const mat = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.85, roughness: 0.3, envMapIntensity: 1.2, side: THREE.DoubleSide });
+  // 断面（半径 r, 高さ y。上端が y = 0）: 外側を上がり、上の縁を丸めて、内側を下がる
+  const lip = (HOLD_RO - HOLD_RI) / 2, pts = [new THREE.Vector2(HOLD_RO, -HOLD_L)];
+  for (let i = 0; i <= 10; i++) { const t = Math.PI * i / 10; pts.push(new THREE.Vector2(HOLD_RI + lip + lip * Math.cos(t), -lip + lip * Math.sin(t))); }
+  pts.push(new THREE.Vector2(HOLD_RI, -HOLD_L));
+  const pipe = new THREE.Mesh(new THREE.LatheGeometry(pts, 56), mat);
+  pipe.castShadow = true; pipe.receiveShadow = true; pipe.visible = false;
+  // 盤の溝（パイプが出入りする細い輪）。少し暗く、盤の面より手前に描く
+  const slot = new THREE.Mesh(new THREE.RingGeometry(HOLD_RI - 0.0005, HOLD_RO + 0.0005, 56),
+    new THREE.MeshBasicMaterial({ color: 0x1c1309, transparent: true, opacity: 0.5, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+  slot.rotation.x = -Math.PI / 2; slot.position.y = 0.0003; slot.renderOrder = 1;
+  const grp = new THREE.Group(); grp.add(pipe, slot); board.add(grp);
+  return { grp, pipe, k: 0 };
 })();
-const smooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 function updateHolder(dt) {
   const want = ball.mode === 'hold' && (G.phase === 'select' || G.phase === 'ready' || G.phase === 'count');
-  if (want) { holder.baseY = ball.h || 0; holder.grp.position.set(ball.x, holder.baseY, ball.z); }   // 開くときは玉が転がり出してもその場に残す
-  holder.k = want ? Math.min(1, holder.k + dt / 0.4) : Math.max(0, holder.k - dt / 0.3);
+  if (want) holder.grp.position.set(ball.x, ball.h || 0, ball.z);   // 玉が転がり出しても溝とパイプはスタート地点に残る
+  holder.k = want ? Math.min(1, holder.k + dt / 0.35) : Math.max(0, holder.k - dt / 0.25);
   const k = holder.k;
-  holder.grp.visible = k > 0;
-  if (!k) return;
-  // 立ち上がる（k: 0→0.55）→ 閉じて玉をつかむ（0.45→1）。開くときはその逆
-  const open = (1 - smooth01(0.45, 1, k)) * 0.8, sink = (1 - smooth01(0, 0.55, k)) * 0.034;
-  for (const a of holder.claws) a.rotation.z = -open;
-  holder.grp.position.y = (holder.baseY || 0) - sink;
-  holder.mat.opacity = smooth01(0, 0.3, k);
+  holder.pipe.visible = k > 0;
+  holder.pipe.position.y = HOLD_H * (1 - (1 - k) ** 3);   // 出るときは勢いよく出て静かに止まる。引っ込むときはゆっくり動き出してすとんと落ちる
 }
 
 // 転がる回転: 滑らずに転がる球の角速度 ω = (上 × 速度) / 半径（盤の座標で）。宙にいる間・落下中は回転を保つ
@@ -2969,7 +2959,7 @@ function showOverlay() {
   } else if (G.phase === 'ready') {
     h = `<h2>STAGE ${n} / ${N}　${st.name}</h2>
       <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${stageHint(st) ? `<p>${stageHint(st)}</p>` : ''}`;
-    const held = '玉は<b>開始まで留め具で押さえて</b>います。';
+    const held = '玉は<b>開始までパイプで囲んで押さえて</b>います。';
     if (usingPad()) h += S.input === 'stick'
       ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。${held}</p>`
       : S.padLevel !== 'fixed'
