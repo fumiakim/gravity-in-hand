@@ -40,6 +40,12 @@ kbd{display:inline-block;min-width:1.4em;border:1px solid #566;border-bottom-wid
 #overlay.sel p{margin:0;font-size:12.5px}
 #overlay.sel .stages{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin-top:8px}
 #overlay.sel .keys{margin-top:6px}
+#overlay.low{top:auto;bottom:12px;transform:translateX(-50%);width:min(600px,max(420px,calc(100vw - 380px)));padding:10px 18px 8px}
+#overlay.low h2{font-size:16px;margin:0 0 2px}
+#overlay.low p{margin:2px 0;font-size:13px;line-height:1.55}
+#overlay.low .btns{margin-top:8px}
+#overlay.low .keys{margin-top:6px}
+#overlay.low .big.cd{font-size:48px;line-height:1.05;margin:0}
 #overlay .stages button b{color:var(--acc);margin-right:4px}
 #overlay .stages button small{display:block;color:var(--dim);font-size:11px}
 #overlay .stages button.sel{outline:2px solid var(--acc);background:#3a4258}
@@ -129,6 +135,7 @@ const DEFAULTS = {
   grav: 1.0,      // 重力の倍率（転がる速さ）
   circle: true,   // 斜めも同じ上限（円で制限）
   input: 'gyro',  // コントローラー接続時: gyro / stick
+  padLevel: 'start',   // コントローラーの水平の決め方: start = スタート画面（準備・カウントダウン）で構えた持ち方を毎回「水平」にする / fixed = 決まった角度（下の padPitch・padRoll。重力が基準）
   padPitch: 30,   // コントローラーの水平の基準（前後）: 上側（L・R の側）をこの角度だけ起こして持つと盤が水平 [°]。平らに置くと盤は奥へこの角度だけ傾く
   padRoll: 0,     // コントローラーの水平の基準（左右）: 右側をこの角度だけ起こして持つと盤が水平 [°]（マイナスは左側）
   invX: false, invY: false, swap: false, devRot: 0,
@@ -1110,6 +1117,8 @@ function inputSource() {
 function updateTarget() {
   const src = inputSource();
   G.src = src;
+  // スタート画面が出たとき（G.needLevel）と、まだ水平が決まっていないとき（つないだ直後など）は、今の持ち方を水平にする
+  if (src === 'gyro' && S.padLevel !== 'fixed' && (G.needLevel || !calib.C) && levelPad()) G.needLevel = false;
   let t = { x: 0, z: 0 };
   if (src === 'gyro' || src === 'device') { gyroHand(); t = shape(handRaw.x, handRaw.z); }
   else if (src === 'stick') {
@@ -1119,12 +1128,28 @@ function updateTarget() {
   } else if (src === 'keys') { const k = keyTilt() || { nx: 0, ny: 0 }; t = direct(k.nx, k.ny); }
   else if (src === 'mouse') t = direct(mouse.nx, mouse.ny);
   if (G.forceTarget) t = { ...G.forceTarget };
-  if (G.phase !== 'play') t = { x: 0, z: 0 };   // プレイ中以外は傾きを無視（盤は水平へ戻る）
+  // プレイ中のほか、スタート画面（準備・カウントダウン）でもコントローラーに合わせて盤を傾ける（玉は開始まで留め具で押さえておく）。
+  // それ以外の画面では傾きを無視（盤は水平へ戻る）
+  const preview = (G.phase === 'ready' || G.phase === 'count') && (src === 'gyro' || src === 'stick');
+  if (G.phase !== 'play' && !preview) t = { x: 0, z: 0 };
   target.x = t.x; target.z = t.z;
 }
 
+// スタート画面で構えた持ち方を「水平」にする（S.padLevel = 'start'。設定には残さない）。
+// 直近 約0.2 秒の平均の「上」を (0,0,1) に回す回転を calib.C に入れる。ジャイロの値が届いていなければ false（届いたところで updateTarget が合わせる）
+function levelPad() {
+  if (!pad.connected || !motion.ready || S.input !== 'gyro' || S.padLevel === 'fixed') return false;
+  const u = motion.avgUp(40); if (!u) return false;
+  calib.C = rotToZ(u);
+  return true;
+}
 function doCalib(quiet = false) {
   let u = null;
+  if (pad.connected && motion.ready && S.padLevel !== 'fixed') {
+    if (!levelPad()) return false;
+    if (!quiet) flash('今の持ち方を「水平」にしました');
+    return true;
+  }
   if (pad.connected && motion.ready) {
     // コントローラー: 直近 約0.4 秒の平均の持ち方を「水平の基準」の前後・左右に入れる（0.5° 刻み。設定に残り、スライダーで微調整できる）
     u = motion.avgUp(80); if (!u) return false;
@@ -1145,7 +1170,7 @@ function doCalib(quiet = false) {
 /* =====================================================================
    物理（盤ローカルの 2D。盤は回さず、重力の向きだけを回す）
    ===================================================================== */
-const G = { phase: 'ready', stageIdx: 0, stage: null, time: 0, falls: 0, src: 'mouse', forceSrc: null, forceTarget: null, clearT: 0, respawnPt: null, jumpCool: 0, landImpact: 0 };
+const G = { phase: 'ready', needLevel: false, stageIdx: 0, stage: null, time: 0, falls: 0, src: 'mouse', forceSrc: null, forceTarget: null, clearT: 0, respawnPt: null, jumpCool: 0, landImpact: 0 };
 // h, vh: 盤面から玉の下端までの高さと、その速さ（ジャンプ中だけ 0 以外）
 const ball = { x: 0, z: 0, vx: 0, vz: 0, y: BALL_R, vy: 0, h: 0, vh: 0, mode: 'hold', t: 0, hx: 0, hz: 0, sink: 0, jumpTop: null };
 let impactMax = 0, impactNx = 0;
@@ -1969,6 +1994,45 @@ function updateBlob() {
   blob.visible = blob.material.opacity > 0.01;
 }
 
+/* ---- 玉の留め具: スタートまで玉を押さえておく真鍮の爪 ----
+   面選びの見本・準備画面・カウントダウンでは、盤から 4 本の爪が立ち上がって玉の肩をつかむ（盤が傾いても玉は動かない）。
+   開始で爪が外へ開いて盤に沈む。爪は斜め 4 方向（隣のマスの壁に当たらない）。座標は盤のもの */
+const holder = (() => {
+  const grp = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xc9a24a, metalness: 0.85, roughness: 0.32, envMapIntensity: 1.2, transparent: true });
+  // 爪の形（玉の中心の軸からの距離 r と、玉の下端からの高さ y）: 根元の輪から外へふくらんで立ち上がり、上で玉の肩をつかむ
+  const R0 = 0.021, prof = [[R0, -0.003], [0.0238, 0.005], [0.0262, 0.0145], [0.0248, 0.0235], [0.0187, 0.0302]];
+  const clawGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(prof.map(([r, y]) => new THREE.Vector3(r - R0, y, 0))), 24, 0.0015, 8, false);
+  const tipGeo = new THREE.SphereGeometry(0.0017, 12, 8);
+  const claws = [];
+  for (let i = 0; i < 4; i++) {
+    const pivot = new THREE.Group(); pivot.rotation.y = Math.PI / 4 + i * Math.PI / 2;
+    const arm = new THREE.Group(); arm.position.x = R0;   // 根元を軸に外へ開く
+    const tube = new THREE.Mesh(clawGeo, mat), tip = new THREE.Mesh(tipGeo, mat);
+    tip.position.set(prof[4][0] - R0, prof[4][1], 0);
+    tube.castShadow = tip.castShadow = true;
+    arm.add(tube, tip); pivot.add(arm); grp.add(pivot); claws.push(arm);
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(R0, 0.0013, 8, 48), mat);
+  ring.rotation.x = Math.PI / 2; ring.position.y = 0.0005; ring.castShadow = true;
+  grp.add(ring);
+  grp.visible = false; board.add(grp);
+  return { grp, claws, mat, k: 0 };
+})();
+const smooth01 = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+function updateHolder(dt) {
+  const want = ball.mode === 'hold' && (G.phase === 'select' || G.phase === 'ready' || G.phase === 'count');
+  if (want) { holder.baseY = ball.h || 0; holder.grp.position.set(ball.x, holder.baseY, ball.z); }   // 開くときは玉が転がり出してもその場に残す
+  holder.k = want ? Math.min(1, holder.k + dt / 0.4) : Math.max(0, holder.k - dt / 0.3);
+  const k = holder.k;
+  holder.grp.visible = k > 0;
+  if (!k) return;
+  // 立ち上がる（k: 0→0.55）→ 閉じて玉をつかむ（0.45→1）。開くときはその逆
+  const open = (1 - smooth01(0.45, 1, k)) * 0.8, sink = (1 - smooth01(0, 0.55, k)) * 0.034;
+  for (const a of holder.claws) a.rotation.z = -open;
+  holder.grp.position.y = (holder.baseY || 0) - sink;
+  holder.mat.opacity = smooth01(0, 0.3, k);
+}
+
 // 転がる回転: 滑らずに転がる球の角速度 ω = (上 × 速度) / 半径（盤の座標で）。宙にいる間・落下中は回転を保つ
 const _spinQ = new THREE.Quaternion(), _spinAx = new THREE.Vector3();
 function spinBall(dt) {
@@ -2425,6 +2489,7 @@ function render(now) {
   else if (ballMesh.scale.y !== 1) ballMesh.scale.set(1, 1, 1);
   if (goalRing) goalRing.material.emissiveIntensity = 0.45 + 0.35 * Math.sin(now * 0.004);
   updateBlob();
+  updateHolder(Math.min(0.1, (now - (render.prev ?? now)) / 1000)); render.prev = now;
   // 面選びの間は、画面の上（メニューより上）の領域だけに盤を小さく描く
   const W = innerWidth, H = innerHeight;
   let vh = H;
@@ -2740,6 +2805,7 @@ function ttStage() {   // tt.k 番目の面を出してカウントダウン
   const i = TT_STAGES[tt.k];
   previewStage(i); G.previewed = null;
   G.phase = 'count'; tt.t = 0; tt.count = 0;
+  if (tt.k === 0) G.needLevel = true;   // 水平は最初のカウントダウンで決め、続く面では変えない（ゴールした直後の傾いた持ち方を水平にしない）
   keepAwake(true); sfx.roll(0, false); haptics.silence();
   showOverlay();
 }
@@ -2794,6 +2860,7 @@ function gotoStage(i) {
   if (G.stageIdx !== i || !G.stage || G.previewed !== i) previewStage(i);
   G.previewed = null;
   G.phase = 'ready';
+  G.needLevel = true;   // コントローラー: この画面が出たときの持ち方を水平にする
   if (i === 0) stageTimes = [];
   // iPhone・iPad: 「開始」を挟まず、面を選んだらすぐ始める（タップしたときの持ち方が水平になる）
   if (sensorOnly && devReady()) { startNow(); return; }
@@ -2828,7 +2895,7 @@ function moveSel(d) {   // 面選び: 左右で ±1、上下で ±列数
   showOverlay();
 }
 function startPlay() {
-  // コントローラーは重力が基準の傾きをそのまま使う（上側を S.padPitch だけ起こした向きが水平。2026-12-20 に開始時の水平合わせをやめた）。
+  // コントローラーの水平は、スタート画面が出たときに決めてある（S.padLevel = 'fixed' なら重力が基準の決まった角度）。開始で合わせ直さない（見えている傾きのまま玉を放す）。
   // iPhone・iPad は今までどおり、始めたときの持ち方を水平にする
   if (!usingPad() && (G.src === 'device' || devLive())) doCalib(true);
   keepAwake(true);
@@ -2884,6 +2951,7 @@ function keysHelp() {
   if (G.phase === 'select') return usingPad() ? '十字キー/スティックで選ぶ　<kbd>A</kbd> 決定' : isTouch ? '面をタップして選ぶ' : 'クリック、または <kbd>↑↓←→</kbd> で選んで <kbd>Space</kbd>';
   if (sensorOnly) return '<b>本体を傾けて</b>玉を転がす　<b>上に振る</b>: ジャンプ　画面をタップ: 開始・次へ　右上の「設定」: 一時停止';
   if (!usingPad() && isTouch) return '画面をタップ: 開始・次へ・ジャンプ　<b>上に振る</b>: ジャンプ　右上の「設定」: 一時停止';
+  if (G.phase === 'ready' && usingPad()) return '<kbd>A</kbd> 開始　<kbd>B</kbd> 面を選ぶ' + (S.input === 'gyro' && S.padLevel !== 'fixed' ? '　<kbd>L</kbd>・<kbd>R</kbd> 今の持ち方を水平にし直す' : '');
   return usingPad()
     ? '<kbd>A</kbd> 開始・次へ　<b>上に振る</b>/<kbd>B</kbd> ジャンプ　<kbd>+</kbd> 一時停止　<kbd>−</kbd> やり直し'
     : 'クリック/<kbd>Space</kbd> 開始・次へ・ジャンプ　<kbd>↑↓←→</kbd> でも傾く　<kbd>Esc</kbd> 一時停止　<kbd>R</kbd> やり直し';
@@ -2901,9 +2969,12 @@ function showOverlay() {
   } else if (G.phase === 'ready') {
     h = `<h2>STAGE ${n} / ${N}　${st.name}</h2>
       <p>盤を傾けて、玉を穴に落とさずに<b>緑のゴール</b>へ。</p>${stageHint(st) ? `<p>${stageHint(st)}</p>` : ''}`;
+    const held = '玉は<b>開始まで留め具で押さえて</b>います。';
     if (usingPad()) h += S.input === 'stick'
-      ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。<kbd>A</kbd> で開始。</p>`
-      : `<p>${S.padPitch ? `コントローラーの<b>上側（L・R の側）を ${S.padPitch}° ほど起こして</b>持つと` : 'コントローラーを<b>平らにする</b>と'}盤が水平になります（傾きは重力が基準）。<kbd>A</kbd> で開始。</p>`;
+      ? `<p>入力: <b>スティック</b>（倒した量＝盤の傾き）。${held}</p>`
+      : S.padLevel !== 'fixed'
+      ? `<p>いま<b>構えている持ち方が「水平」</b>です。盤がコントローラーに合わせて傾き、${held}</p>`
+      : `<p>${S.padPitch ? `コントローラーの<b>上側（L・R の側）を ${S.padPitch}° ほど起こして</b>持つと` : 'コントローラーを<b>平らにする</b>と'}盤が水平になります（傾きは重力が基準）。${held}</p>`;
     else if (isTouch && hasOrient) {
       if (devLive()) h += `<p>本体を<b>楽な姿勢で水平に</b>持って「開始」。<br>そのときの持ち方が「水平」になります。</p>`;
       else if (!window.isSecureContext) h += `<p>傾きセンサーは <b>https</b> のページでしか使えません。</p>`;
@@ -2951,6 +3022,7 @@ function showOverlay() {
   if (h && !['count', 'ttgap', 'ttend', 'ttover'].includes(G.phase)) h += `<div class="keys">${keysHelp()}</div>`;   // タイムトライアルの画面は自動で進む・ボタンで選ぶ
   o.innerHTML = h; o.hidden = !h;
   o.classList.toggle('sel', G.phase === 'select');
+  o.classList.toggle('low', (G.phase === 'ready' && usingPad()) || G.phase === 'count');   // 盤と押さえた玉が見えるよう、下に小さく
 }
 $('#overlay').addEventListener('click', e => {
   const t = e.target.closest('button'); if (!t) return;
@@ -2994,7 +3066,7 @@ function updateHud() {
 let lastStatus = '';
 function updateStatus() {
   let s;
-  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && calib.C ? '（今の持ち方を水平にしています）' : ''}`;
+  if (pad.connected) s = `<b>${pad.name}</b>｜${G.src === 'gyro' ? `ジャイロ ${motion.rate}/秒` : S.input === 'gyro' ? '<span style="color:var(--ng)">ジャイロの値が届いていません</span>（スティックで操作中）' : 'スティック'}${G.src === 'gyro' && calib.C ? '（スタート画面で構えた持ち方が水平）' : ''}`;
   else if (G.src === 'device') s = `<b>本体の傾き</b> ${dev.rate}/秒｜画面の向き ${dev.angle}°${!calib.C ? '（水平未設定）' : ''}`;
   else if (isTouch && hasOrient) s = dev.denied ? '傾きセンサーが使えません' : '傾きセンサー未使用';
   else if (!pad.supported) s = 'WebHID 非対応のブラウザ（Mac の Chrome / Edge で開く）｜<b>マウス</b>で操作';
@@ -3087,11 +3159,14 @@ function buildPanel() {
     ${sensorOnly ? `<div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button></div>` : `
     <div class="row" style="margin-top:8px"><button id="pReinit">ジャイロを起動し直す</button></div>
     <div class="sec">コントローラーの水平</div>
-    <p class="note">コントローラーをどの向きに持ったときに盤を水平にするか。傾きは重力が基準なので、決めた向きはずっと変わらない（設定に残る）。</p>
+    <label class="ck">水平の決め方:
+      <select id="s_padLevel"><option value="start">スタート画面で構えた持ち方（毎回）</option><option value="fixed">決まった角度（スライダー）</option></select></label>
+    <p class="note" id="padLevelNote"></p>
     <div class="levelNow" id="padNow"></div>
+    <div id="padFixed">
     ${SPEC_P.map(nudgeHtml).join('')}
-    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button><button id="pPadReset">初期値に戻す（前後 +30°・左右 0°）</button></div>
-    <p class="note">「今の持ち方を水平にする」は、そのときの持ち方を上の前後・左右に入れる。あとはスライダーやボタンで 0.5° ずつ微調整できる。</p>`}
+    </div>
+    <div class="row" style="margin-top:8px"><button id="pCalib">今の持ち方を水平にする</button><button id="pPadReset">初期値に戻す（前後 +30°・左右 0°）</button></div>`}
     <div class="sec">傾きの対応</div>`;
   for (const s of SPEC) h += sliderHtml(s);
   h += `<label class="ck"><input type="checkbox" id="s_circle">斜めも同じ上限（円で制限）</label>
@@ -3140,7 +3215,8 @@ function buildPanel() {
     if (k === 'sound') { sfx.unlock(); sfx.setOn(S.sound); }
     if (k === 'rumble' && !S.rumble) haptics.silence();
     saveSettings(); syncPanel();
-    if ((k === 'input' || k === 'padPitch' || k === 'padRoll') && G.phase === 'ready') showOverlay();
+    if (k === 'padLevel') { calib.C = null; G.needLevel = S.padLevel !== 'fixed'; }   // スタート画面の持ち方にするなら、今の持ち方を水平に
+    if ((k === 'input' || k === 'padLevel' || k === 'padPitch' || k === 'padRoll') && G.phase === 'ready') showOverlay();
   });
   p.addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
@@ -3170,6 +3246,13 @@ function syncPanel() {
   for (const s of ALL_SPEC) { const el = $('#s_' + s.k); if (!el) continue; el.value = S[s.k]; $('#o_' + s.k).textContent = s.fmt(S[s.k]); }
   for (const k of ['circle', 'invX', 'invY', 'swap', 'sound', 'rumble', 'rumbleRoll', 'jump', 'devFlat', 'devTop']) { const el = $('#s_' + k); if (el) el.checked = !!S[k]; }
   const si = $('#s_input'); if (si) si.value = S.input;
+  const pl = $('#s_padLevel'); if (pl) pl.value = S.padLevel;
+  const fixed = S.padLevel === 'fixed', pf = $('#padFixed'), pr = $('#pPadReset'), pn = $('#padLevelNote');
+  if (pf) pf.hidden = !fixed;
+  if (pr) pr.hidden = !fixed;
+  if (pn) pn.textContent = fixed
+    ? 'コントローラーをどの向きに持ったときに盤を水平にするか。傾きは重力が基準なので、決めた向きはずっと変わらない（設定に残る）。「今の持ち方を水平にする」は、そのときの持ち方を下の前後・左右に入れる。あとは 0.5° ずつ微調整できる。'
+    : '面のスタート画面（タイムトライアルは最初のカウントダウン）が出たときの持ち方を「水平」にする。スタート画面では盤がコントローラーに合わせて傾き、L・R で水平を合わせ直せる。「今の持ち方を水平にする」は、次のスタート画面まで今の持ち方を水平にする。';
   const rm = $('#s_rumbleMode'); if (rm) rm.value = S.rumbleMode;
   const ro = $('#rollOpts'); if (ro) ro.hidden = !S.rumbleRoll;
   const dvo = $('#devOrient');
@@ -3253,8 +3336,10 @@ function pollPad() {
     if (d && (d !== selDir || now - selPrevT > 300)) { moveSel(d); selPrevT = now; }
     selDir = d;
   }
-  const map = { a: 'a', b: 'b', plus: 'pause', minus: 'retry' };   // L/R の水平合わせ直しは 2026-12-20 にやめた
+  const map = { a: 'a', b: 'b', plus: 'pause', minus: 'retry' };
   for (const k in map) { if (b[k] && !prevBtn[k]) act(map[k]); prevBtn[k] = b[k]; }
+  if (b.shoulder && !prevBtn.shoulder && G.phase === 'ready' && S.input === 'gyro') act('recal');   // 準備画面だけ: L・R で今の持ち方を水平にし直す
+  prevBtn.shoulder = b.shoulder;
 }
 
 /* ---------- 記録（tools/serve.py の POST /log → logs/play.jsonl） ---------- */
